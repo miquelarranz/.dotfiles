@@ -121,10 +121,7 @@ export PATH="$BUN_INSTALL/bin:$PATH"
 # Python
 alias python='python3'
 
-# Claude Code
-
-export PATH="$HOME/.local/bin:$PATH"
-
+# Claude Code, rtk and other user-installed binaries
 export PATH="$HOME/.local/bin:$PATH"
 
 ### MANAGED BY RANCHER DESKTOP START (DO NOT EDIT)
@@ -132,8 +129,10 @@ export PATH="$HOME/.rd/bin:$PATH"
 ### MANAGED BY RANCHER DESKTOP END (DO NOT EDIT)
 export PATH="$PATH:$HOME/go/bin"
 
-# VS Code CLI (`code`)
-export PATH="$PATH:/Applications/Visual Studio Code.app/Contents/Resources/app/bin"
+# VS Code CLI (`code`). On Linux the deb/snap already puts it on PATH.
+if [[ "$OSTYPE" == darwin* ]]; then
+  export PATH="$PATH:/Applications/Visual Studio Code.app/Contents/Resources/app/bin"
+fi
 
 # Work-only / secret config (untracked)
 [[ -f ~/.zshrc.work ]] && source ~/.zshrc.work

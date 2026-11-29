@@ -33,9 +33,15 @@ copy_file() {   # copy_file <path relative to $SRC>
 
 echo "== syncing =="
 # Fixed files
-for f in herdr/config.toml herdr-app/settings.json herdr-app/keys.json; do
+for f in herdr/config.toml herdr-app/settings.json; do
   if [ -f "$SRC/$f" ]; then copy_file "$f"; echo "file    $f"; fi
 done
+# Keys differ per OS: herdr-app/keys.json is the macOS one (cmd-…), herdr/linux/keys.json the Linux one
+# (ctrl-shift-…, which is what Toshy turns Cmd shortcuts into in terminal apps such as Herdr).
+if [ -f "$APP/keys.json" ]; then
+  if [ "$(uname -s)" = "Darwin" ]; then copy_file "herdr-app/keys.json"; echo "file    herdr-app/keys.json"
+  else cp -p "$APP/keys.json" "$REPO/herdr/linux/keys.json"; echo "file    herdr/linux/keys.json (Linux keys)"; fi
+fi
 
 # My mods: folders not shipped by Herdr
 my_mods=()
