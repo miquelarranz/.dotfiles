@@ -123,7 +123,7 @@ V --> E : signal
 |---|---|---|
 | **orchestrator** | Turns the request into a dependency graph, asks you to confirm it, starts the engine, does the Jira calls the engine asks for, escalates stuck or broken tasks to you, reports the final cost. When a ticket or dependency is ambiguous it checks the Atlassian connector (ticket, comments, linked issues, epic, Confluence) before asking you. | Implement, test, review, merge, force-push. |
 | **worker** | Implements one ticket in its own worktree, test-first; runs the checks; commits and pushes; signals `impl_done`; fixes findings and CI failures when woken. | Open PRs, plain `--force`, ask the human. |
-| **validator** | Fresh eyes on the same worktree: clean and pushed, up to date with the base, conventions, project checks, diff against the ticket. Opens the **draft PR** on a pass, or sends findings to the worker. | Edit files, merge, mark ready. |
+| **validator** | Fresh eyes on the same worktree: clean and pushed, up to date with the base, conventions, project checks, diff against the ticket. Opens the **draft PR** on a pass, or sends findings to the worker. | Edit files, merge, mark ready. With runtime validation ON it also runs new migrations locally and tests API changes on an ephemeral env (dev mode first), writing a `## Validation` section (scenarios, requests, responses) into the PR description. |
 
 ## Engine (`orch.py`, no LLM)
 
@@ -136,6 +136,8 @@ Launches sessions, reads their labels, polls PRs and CI every 60s, wakes workers
 | `orchestrate` | Launcher you type. Opens the orchestrator agent in its own tab. |
 | `run-checks` | Detects Go or TypeScript and runs lint, typecheck, tests and build (prefers `make test-unit`, uses the lockfile's package manager); prints only what failed. |
 | `rebase-and-push` | The safe way to rebase a task branch onto its base or after its parent merged, and push with `--force-with-lease` pinned to what was fetched. |
+| `api-scenarios` | Runs a list of HTTP scenarios against a service and writes the proof report (summary table, then each request and response, secrets redacted). |
+| `review-comments` | How a worker handles Claude's CI review comments: fix what is right, answer each inline comment once on the user's behalf (marked as automated, refuses people's comments), then signal. |
 | `jira-sync` | Assigns the ticket to you and moves it to In Progress, In Review or Done, never backwards. |
 | `create-pr` | Existing. Opens the draft PR with the Jira link. |
 | `engineering:github-workflow` | Existing. Branch, commit and PR naming. |
@@ -143,6 +145,12 @@ Launches sessions, reads their labels, polls PRs and CI every 60s, wakes workers
 ## Repos
 
 Start `/orchestrate` from the folder that holds your repos (for example `~/code`). The orchestrator infers each ticket's repos from its title prefix, labels, description and links (and asks only if it cannot tell). A ticket that touches several repos becomes one task per repo, each with its own worktree, tab and PR; the Jira ticket moves to In Review or Done only when all of them do.
+
+The worker and the validator both stay open until the task is completed: the validator is woken for each re-validation round (it re-runs everything and confirms its earlier findings are fixed), and cleanup closes both.
+
+## Claude's CI review
+
+On a ready PR the engine polls for comments from the review bot and wakes the worker with them: it fixes what is right and answers each comment once on the user's behalf, at most 2 rounds per PR. People's comments are never acted on, only reported to the user, and so are new comments after the 2 rounds.
 
 ## Task life
 
