@@ -30,7 +30,15 @@ function segments(body) {
   return out;
 }
 
-const ROOT = () => `${home()}/Desktop/Vault/Research`;
+// The research folder is per machine: research_dir in ~/.claude/machine.json (loaded in init), else the default.
+let researchDir = null;
+const ROOT = () => researchDir ?? `${home()}/Desktop/Vault/Research`;
+async function loadResearchDir() {
+  try {
+    const dir = JSON.parse((await readTextFile(`${home()}/.claude/machine.json`)) ?? "{}").research_dir;
+    if (dir) researchDir = dir.replace(/^~(?=\/|$)/, home()).replace(/\/+$/, "");
+  } catch { /* no or broken machine.json: keep the default */ }
+}
 
 const sh = async (script, ...args) => {
   const r = await exec("sh", ["-c", script, "rv", ...args]);
@@ -159,10 +167,11 @@ export default class ResearchViewer extends View {
     this.editors = new Map();  // "<note path>#<n>" -> { state: EditorState, saved, live, lastOk, token } for diagrams opened for editing
     this.lastClip = undefined;  // the clipboard text last seen (ours or anyone's), so each copy is handled once
     this.flash = null;         // { key, msg }: short feedback next to a diagram's buttons
-    this.reloadAll(cx);
     cx.timer.every(1000, (cx) => this.follow(cx));
     cx.timer.every(300, (cx) => this.watchClipboard(cx));
     cx.spawn(async (cx) => {
+      await loadResearchDir();
+      await this.reloadAll(cx);
       for (;;) {
         try { await watchFolder(ROOT()); } catch { await new Promise((r) => cx.timer.after?.(5000, r)); }
         await this.reloadAll(cx);
@@ -324,7 +333,18 @@ export default class ResearchViewer extends View {
     cx.spawn(async (acx) => {   // a handler's cx is not valid after an await, the spawned one is
       await ready;
       if (this.diagrams.get(id).state !== "ok") return this.say(key, "nothing to copy: fix the diagram first", acx);
-      const r = await exec("osascript", ["-e", "on run argv", "-e", "set the clipboard to (read (POSIX file (item 1 of argv)) as «class PNGf»)", "-e", "end run", `${UML_DIR()}/${id}.png`]);
+      // macOS: osascript. Linux: wl-copy (Wayland) or xclip (X11). Both fork a process that keeps serving the
+      // clipboard, so its output goes to /dev/null or exec would wait for it forever.
+      const r = await exec("sh", ["-c", `
+        if command -v osascript >/dev/null; then
+          osascript -e 'on run argv' -e 'set the clipboard to (read (POSIX file (item 1 of argv)) as «class PNGf»)' -e 'end run' "$1"
+        elif [ -n "$WAYLAND_DISPLAY" ] && command -v wl-copy >/dev/null; then
+          wl-copy --type image/png < "$1" >/dev/null 2>&1
+        elif command -v xclip >/dev/null; then
+          xclip -selection clipboard -t image/png -i "$1" >/dev/null 2>&1
+        else
+          echo "no clipboard tool: install wl-clipboard or xclip" >&2; exit 1
+        fi`, "copy-image", `${UML_DIR()}/${id}.png`]);
       this.say(key, r.code === 0 ? "image copied" : `copy failed: ${r.stderr.trim().slice(0, 80)}`, acx);
     });
   }

@@ -33,7 +33,7 @@ O -> E : init, then watch (background)
 E -> H : tab + claude --worktree
 H -> W
 E -> O : jira: in_progress
-O -> J : assign + transition  <<jira-sync>>
+O -> J : assign + transition  <<tracker skill>>
 
 == implement ==
 W -> W : code + tests  <<run-checks>>
@@ -62,7 +62,7 @@ loop
 end
 User -> G : mark ready, review, merge
 E -> O : jira: in_review, then done
-O -> J : transition  <<jira-sync>>
+O -> J : transition  <<tracker skill>>
 E -> H : close tabs, remove worktree
 E -> O : stuck / errors / finished
 O -> User : escalate, final cost
@@ -84,7 +84,7 @@ package "Agents" {
 [orch.py engine] as E
 
 package "Skills" {
-  [jira-sync] as S1
+  [tracker skill] as S1
   [run-checks] as S2
   [rebase-and-push] as S3
   [create-pr] as S4
@@ -138,8 +138,8 @@ Launches sessions, reads their labels, polls PRs and CI every 60s, wakes workers
 | `rebase-and-push` | The safe way to rebase a task branch onto its base or after its parent merged, and push with `--force-with-lease` pinned to what was fetched. |
 | `api-scenarios` | Runs a list of HTTP scenarios against a service and writes the proof report (summary table, then each request and response, secrets redacted). |
 | `review-comments` | How a worker handles Claude's CI review comments: fix what is right, answer each inline comment once on the user's behalf (marked as automated, refuses people's comments), then signal. |
-| `jira-sync` | Assigns the ticket to you and moves it to In Progress, In Review or Done, never backwards. |
-| `create-pr` | Existing. Opens the draft PR with the Jira link. |
+| `tracker-jira`, `tracker-linear`, `tracker-none` | The tracker skill named in `~/.claude/machine.json`: fetches tickets, assigns the ticket to you and moves it to In Progress, In Review or Done, never backwards. |
+| `create-pr` | Existing. Opens the draft PR with the ticket link. |
 | `engineering:github-workflow` | Existing. Branch, commit and PR naming. |
 
 ## Repos
@@ -159,6 +159,6 @@ On a ready PR the engine polls for comments from the review bot and wakes the wo
 ## Files
 
 - Agents: `~/dotfiles/claude/.claude/agents/`
-- Skills: `~/dotfiles/claude/.claude/skills/{orchestrate,run-checks,rebase-and-push,jira-sync}/`
+- Skills: `~/dotfiles/claude/.claude/skills/{orchestrate,run-checks,rebase-and-push,tracker-*}/`
 - Engine: `.../orchestrate/scripts/orch.py` (state in the repo's `.git/orchestrate2/`)
 - Cost: `orch.py cost`; dollars appear once `orchestrate/prices.json` has your rates.

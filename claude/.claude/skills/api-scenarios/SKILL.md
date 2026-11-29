@@ -7,6 +7,8 @@ description: Run a list of HTTP scenarios against a service (for example one on 
 
 A script runs the scenarios and writes the report; you only write the scenario file.
 
+The runner is plain HTTP and works against any service. Credentials (`creds run`), `auth_exchange` and the ephemeral-env URL are optional and only used where the machine has them set up (runtime validation, `orch.py init --ephemeral`); without them, put the base URL and headers straight in the scenario file and run the script directly.
+
 ```bash
 python3 ~/.claude/skills/orchestrate/scripts/orch.py creds run -- \
   python3 ~/.claude/skills/api-scenarios/scripts/run_scenarios.py scenarios.json --out evidence.md \
@@ -51,7 +53,7 @@ The report is a `## Validation` section for the PR **description**: a one-line s
 python3 ~/.claude/skills/api-scenarios/scripts/set_pr_section.py <pr-number> evidence.md
 ```
 
-- It **replaces** the section if an earlier round already added one, and leaves the rest of the description (the template, the Jira link) untouched, so the PR does not grow with every round.
+- It **replaces** the section if an earlier round already added one, and leaves the rest of the description (the template, the ticket link) untouched, so the PR does not grow with every round.
 - It also **deletes validation comments** your account posted earlier (anything carrying the validation marker), so old comments do not pile up. `--keep-comments` leaves them.
 - `--comment` is the alternative: keep exactly one validation comment, edited in place on every round, and leave the description alone. Use it only if the user asks for comments instead of the description.
 

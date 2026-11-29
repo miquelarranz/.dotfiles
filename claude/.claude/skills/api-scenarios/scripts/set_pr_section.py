@@ -6,7 +6,7 @@ Usage: set_pr_section.py <pr-number> <report.md> [--comment] [--keep-comments] [
 The report comes from run_scenarios.py and is wrapped in <!-- validation:start --> / <!-- validation:end -->.
 
 Default: a `## Validation` section in the PR description. It replaces the one from an earlier round and leaves the rest of the
-description (the template, the Jira link) untouched. Validation comments that your account posted earlier (anything
+description (the template, the ticket link) untouched. Validation comments that your account posted earlier (anything
 carrying the marker) are deleted, so the PR does not collect them. --keep-comments leaves them.
 --comment: instead keep exactly one validation comment, edited in place on every round (the description is not touched).
 --print: show what would be written, change nothing.
