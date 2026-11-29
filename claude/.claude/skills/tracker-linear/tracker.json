@@ -1,6 +1,7 @@
 {
   "key_pattern": "^[A-Z][A-Z0-9]+-\\d+$",
   "allow": [
+    "mcp__linear__whoami",
     "mcp__linear__get_issue",
     "mcp__linear__list_issues",
     "mcp__linear__list_comments",
@@ -14,7 +15,11 @@
     "mcp__linear__list_documents",
     "mcp__linear__get_user",
     "mcp__linear__list_users",
-    "mcp__linear__update_issue"
+    "mcp__linear__save_issue"
   ],
-  "deny": []
+  "deny": [
+    "mcp__linear__delete_comment",
+    "mcp__linear__delete_attachment",
+    "mcp__linear__delete_status_update"
+  ]
 }
