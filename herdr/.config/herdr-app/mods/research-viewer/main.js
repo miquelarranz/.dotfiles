@@ -324,7 +324,18 @@ export default class ResearchViewer extends View {
     cx.spawn(async (acx) => {   // a handler's cx is not valid after an await, the spawned one is
       await ready;
       if (this.diagrams.get(id).state !== "ok") return this.say(key, "nothing to copy: fix the diagram first", acx);
-      const r = await exec("osascript", ["-e", "on run argv", "-e", "set the clipboard to (read (POSIX file (item 1 of argv)) as «class PNGf»)", "-e", "end run", `${UML_DIR()}/${id}.png`]);
+      // macOS: osascript. Linux: wl-copy (Wayland) or xclip (X11). Both fork a process that keeps serving the
+      // clipboard, so its output goes to /dev/null or exec would wait for it forever.
+      const r = await exec("sh", ["-c", `
+        if command -v osascript >/dev/null; then
+          osascript -e 'on run argv' -e 'set the clipboard to (read (POSIX file (item 1 of argv)) as «class PNGf»)' -e 'end run' "$1"
+        elif [ -n "$WAYLAND_DISPLAY" ] && command -v wl-copy >/dev/null; then
+          wl-copy --type image/png < "$1" >/dev/null 2>&1
+        elif command -v xclip >/dev/null; then
+          xclip -selection clipboard -t image/png -i "$1" >/dev/null 2>&1
+        else
+          echo "no clipboard tool: install wl-clipboard or xclip" >&2; exit 1
+        fi`, "copy-image", `${UML_DIR()}/${id}.png`]);
       this.say(key, r.code === 0 ? "image copied" : `copy failed: ${r.stderr.trim().slice(0, 80)}`, acx);
     });
   }
