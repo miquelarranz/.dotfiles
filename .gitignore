@@ -4,3 +4,5 @@
 *.pending
 *.local
 .zshrc.work
+machine.json
+__pycache__/

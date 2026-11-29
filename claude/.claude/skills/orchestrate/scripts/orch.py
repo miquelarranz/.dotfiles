@@ -4,15 +4,19 @@
 It launches workers and validators, reads their labels, watches PRs and CI,
 wakes workers with findings, retargets stacked PRs, cleans up completed tasks
 and totals the cost. It only returns to the LLM for things the LLM must do:
-Jira transitions (MCP) and escalations to the user.
+ticket-tracker updates and escalations to the user.
+
+The tracker is per machine: ~/.claude/machine.json names a tracker skill (tracker-linear, tracker-jira,
+tracker-none), and that skill's tracker.json says which MCP tools the orchestrator may use and what a
+ticket key looks like. See skills/orchestrate/trackers.md.
 
 Commands (run from the orchestrator's terminal; the run is bound to it. Add --run ID to pick another):
   repos [ROOT]                                  list the git repos under a folder (for matching repo names in tickets)
-  init <tasks.json> [--cap N] [--base BRANCH] [--context FILE.md]   create a run; tasks may carry status/prs/jira/worker_name/hold to adopt work in progress
+  init <tasks.json> [--cap N] [--base BRANCH] [--context FILE.md]   create a run; tasks may carry status/prs/ticket/url/worker_name/hold to adopt work in progress
   watch [--every SEC]                           loop until the LLM is needed; prints JSON and exits
   tick                                          one pass (same output as watch, no loop)
   status                                        table of tasks, rounds, PRs, tokens
-  set-jira KEY in_progress|in_review|done|failed:<state>
+  set-ticket KEY in_progress|in_review|done|failed:<state>   record a tracker update (set-jira is an alias)
   retry KEY "message"                           reset rounds and wake the worker (after `stuck`)
   cost [--repo PATH] [--since EPOCH]            token totals (dollars if prices.json is filled)
   adopt-v1 <v1 state.json> [--out tasks.json]   convert an orchestrate (v1) run into a tasks.json for init
@@ -39,7 +43,7 @@ import hc_tab  # noqa: E402
 DRY = bool(os.environ.get("ORCH_DRY"))
 MAX_ROUNDS = 3
 PROJECTS = pathlib.Path.home() / ".claude" / "projects"
-JIRA_ORDER = {"none": 0, "in_progress": 1, "in_review": 2, "done": 3}
+TICKET_ORDER = {"none": 0, "in_progress": 1, "in_review": 2, "done": 3}
 LIVE = ("implementing", "validating")
 PARENT_OK = ("pr_open", "in_review", "merged", "completed")
 
@@ -47,18 +51,36 @@ LEASE = "Bash(git push --force-with-lease*)"  # rebase grant; a deny in ~/.claud
 SCRIPTS = "Bash(python3 *)"  # run-checks, orch.py signal
 WORKER_ALLOW = f"Bash(git *),Bash(gh pr view*),Bash(gh pr checks*),Bash(gh run *),Bash(make *),{SCRIPTS},{LEASE}"
 VALIDATOR_ALLOW = f"Bash(git *),Bash(gh *),Bash(make *),{SCRIPTS},{LEASE},mcp__github__create_pull_request"
-ATL = "mcp__claude_ai_Atlassian_MCP__"  # the claude.ai Atlassian connector; only what the orchestrator needs, no writes beyond Jira status/assignee
-ATL_ALLOW = ",".join(ATL + n for n in (
-    "getAccessibleAtlassianResources", "atlassianUserInfo", "getJiraIssue", "listJiraIssueComments",
-    "searchJiraIssuesUsingJql", "searchConfluence", "getConfluenceContent", "discover", "executeRead",
-    "transitionJiraIssue", "editJiraIssue"))
-ORCH_ALLOW = f"Bash(python3 *),Bash(git *),Bash(gh *),Bash(hc *),Bash(cat *),Bash(ls *),{ATL_ALLOW}"
+MACHINE_FILE = pathlib.Path.home() / ".claude" / "machine.json"
+SKILLS_DIR = pathlib.Path.home() / ".claude" / "skills"
+
+
+def load_tracker():
+    """This machine's ticket tracker: ~/.claude/machine.json names a tracker skill; its tracker.json lists the MCP
+    tools the orchestrator may use (`allow`, `deny`) and what a ticket key looks like (`key_pattern`).
+    Anything in machine.json's "tracker" overrides the skill's defaults. No config: tracker-none (no sync)."""
+    def read(path):
+        try:
+            return json.loads(path.read_text())
+        except (OSError, ValueError):
+            return {}
+    cfg = read(MACHINE_FILE).get("tracker") or {}
+    skill = cfg.get("skill") or "tracker-none"
+    return {"skill": skill, **read(SKILLS_DIR / skill / "tracker.json"), **cfg}
+
+
+TRACKER = load_tracker()
+KEY_RE = re.compile(TRACKER.get("key_pattern") or r"^[A-Z][A-Z0-9]+-\d+$")
+NO_TICKET = ("NOTICKET-", "NOJIRA-")  # placeholder keys for work without a ticket: never synced
+TRACKER_ALLOW = "".join("," + n for n in TRACKER.get("allow", []))
+TRACKER_DENY = "".join("," + n for n in TRACKER.get("deny", []))
+ORCH_ALLOW = f"Bash(python3 *),Bash(git *),Bash(gh *),Bash(hc *),Bash(cat *),Bash(ls *){TRACKER_ALLOW}"
 # Plain --force / -f and merging stay denied; --force-with-lease (above) is the only allowed force.
 DENY = ("Bash(gh pr merge*),Bash(gh pr ready*),Bash(git push --force *),Bash(git push -f *),"
         "Bash(git push origin --delete*),Bash(git branch -D*)")
 WORKER_DENY = DENY + ",Bash(gh pr create*)"
 VALIDATOR_DENY = DENY + ",Edit,Write,NotebookEdit"
-ORCH_DENY = DENY + ",Edit,Write,NotebookEdit," + ATL + "executeDestructive"
+ORCH_DENY = DENY + ",Edit,Write,NotebookEdit" + TRACKER_DENY
 
 
 # ---------------------------------------------------------------- helpers
@@ -116,6 +138,10 @@ def load():
     p = state_file()
     st = json.loads(p.read_text())
     st["_file"] = str(p)
+    for t in st.get("tasks", {}).values():  # runs saved before trackers were generic used jira_* fields
+        for old, new in (("jira", "ticket"), ("jira_enabled", "ticket_enabled"), ("jira_failed", "ticket_failed")):
+            if old in t and new not in t:
+                t[new] = t.pop(old)
     return st
 
 
@@ -320,7 +346,8 @@ def failing_logs(st, t):
 
 # ---------------------------------------------------------------- prompts
 def ticket_block(t):
-    return f"Ticket {t['key']}: {t['title']}\n\n{t.get('description', '').strip()}"
+    url = f"\nLink: {t['url']}" if t.get("url") else ""
+    return f"Ticket {t['key']}: {t['title']}{url}\n\n{t.get('description', '').strip()}"
 
 
 def launch_worker(st, t, base, stacked):
@@ -388,21 +415,21 @@ def notify(out, t, code, msg):
     out["notify"].append({"key": t.get("id") or t["key"], "code": code, "message": msg})
 
 
-def want_jira(st, out, t, to):
-    """Ask for a Jira transition. A ticket can span several repos (several tasks): it goes to In Review only when
+def want_ticket(st, out, t, to):
+    """Ask for a tracker transition. A ticket can span several repos (several tasks): it goes to In Review only when
     all its tasks are in review, and to Done only when all of them are merged and none is on hold."""
-    if not t.get("jira_enabled", True):
+    if not t.get("ticket_enabled", True):
         return
     sib = [x for x in st["tasks"].values() if x["key"] == t["key"]]
     if to == "in_review" and not all(x["status"] in ("in_review", "merged", "completed") for x in sib):
         return
     if to == "done" and (not all(x["status"] in ("merged", "completed") for x in sib) or any(x.get("hold") for x in sib)):
         return
-    if JIRA_ORDER.get(t["jira"], 0) >= JIRA_ORDER[to] or t.get("jira_failed", {}).get(to):
+    if TICKET_ORDER.get(t["ticket"], 0) >= TICKET_ORDER[to] or t.get("ticket_failed", {}).get(to):
         return
-    if any(j["key"] == t["key"] and j["to"] == to for j in out["jira"]):
+    if any(j["key"] == t["key"] and j["to"] == to for j in out["ticket"]):
         return
-    out["jira"].append({"key": t["key"], "to": to, "assign": to == "in_progress"})
+    out["ticket"].append({"key": t["key"], "to": to, "assign": to == "in_progress"})
 
 
 def stuck(out, t, why):
@@ -460,7 +487,7 @@ def pr_phase(st, t, out):
     merged = [p for p in pl if p["state"] == "MERGED"]
     if not open_ and merged:
         t["status"] = "merged"
-        want_jira(st, out, t, "done")
+        want_ticket(st, out, t, "done")
         return
     if not open_ and not merged:
         notify(out, t, "pr-closed", f"All PRs of {t['key']} were closed without merging.")
@@ -468,7 +495,7 @@ def pr_phase(st, t, out):
     if any(not p["isDraft"] for p in open_):
         if t["status"] == "pr_open":
             t["status"] = "in_review"
-        want_jira(st, out, t, "in_review")
+        want_ticket(st, out, t, "in_review")
     if t["status"] in ("pr_open", "in_review"):
         retarget(st, t, out)
     for p in open_:
@@ -485,7 +512,7 @@ def pr_phase(st, t, out):
 
 
 def tick(st):
-    out = {"jira": [], "notify": [], "finished": False}
+    out = {"ticket": [], "notify": [], "finished": False}
     tasks = st["tasks"]
     live = hc_live()
     running = sum(1 for t in tasks.values() if t["status"] in LIVE)
@@ -498,7 +525,7 @@ def tick(st):
                     launch_worker(st, t, base, stacked)
                     t["status"] = "implementing"
                     running += 1
-                    want_jira(st, out, t, "in_progress")
+                    want_ticket(st, out, t, "in_progress")
             elif s == "implementing":
                 w = wname(t)
                 if hc_labels(w).get("state") == "impl_done":
@@ -506,7 +533,7 @@ def tick(st):
                     launch_validator(st, t)
                 elif w not in live and not DRY:
                     notify(out, t, "worker-gone", f"The worker terminal for {key} is gone without finishing.")
-                want_jira(st, out, t, "in_progress")
+                want_ticket(st, out, t, "in_progress")
             elif s == "validating":
                 v = vname(t)
                 state = hc_labels(v).get("state")
@@ -522,12 +549,12 @@ def tick(st):
                         t["status"] = "implementing"
                 elif v not in live and not DRY:
                     notify(out, t, "validator-gone", f"The validator terminal for {key} is gone without a verdict.")
-                want_jira(st, out, t, "in_progress")
+                want_ticket(st, out, t, "in_progress")
             elif s in ("pr_open", "in_review"):
                 pr_phase(st, t, out)
             elif s == "merged":
                 pr_phase(st, t, out)
-                if t["status"] == "merged" and not t.get("hold") and (not t.get("jira_enabled", True) or t["jira"] == "done"):
+                if t["status"] == "merged" and not t.get("hold") and (not t.get("ticket_enabled", True) or t["ticket"] == "done"):
                     complete(st, t, out)
         except Exception as e:  # keep the watch alive; tell the LLM once
             notify(out, t, "engine-error", f"{type(e).__name__}: {e}")
@@ -537,7 +564,7 @@ def tick(st):
 
 
 def complete(st, t, out):
-    """All PRs merged and Jira Done: free the worktree, tab and sessions."""
+    """All PRs merged and the ticket Done: free the worktree, tab and sessions."""
     key, wt = t["key"], wt_path(st, t)
     if os.path.isdir(wt):
         dirty = sh(["git", "status", "--porcelain"], cwd=wt).stdout.strip()
@@ -737,10 +764,10 @@ def cmd_init(a):
             "id": t["id"], "key": k, "repo": t["_repo"], "sub": t["_sub"], "title": t["title"],
             "description": t.get("description", ""), "branch": t["branch"],
             "parents": t["parents"], "status": t.get("status", "pending"), "round": 0, "prs": t.get("prs", []),
-            "jira": t.get("jira", "none"), "worker_name": t.get("worker_name"), "hold": t.get("hold"),
+            "ticket": t.get("ticket") or t.get("jira") or "none", "url": t.get("url", ""), "worker_name": t.get("worker_name"), "hold": t.get("hold"),
             "wait_for_merge": bool(t.get("wait_for_merge")),
             "base": t.get("base", bases[t["_repo"]]), "label": t.get("label", ""),
-            "jira_enabled": bool(re.match(r"^[A-Z][A-Z0-9]+-\d+$", k)) and not k.startswith("NOJIRA"),
+            "ticket_enabled": TRACKER["skill"] != "tracker-none" and bool(KEY_RE.match(k)) and not k.startswith(NO_TICKET),
         }
     term = os.environ.get("HC_TERMINAL_ID")
     if term:  # bind the run to the orchestrator's terminal, so its later commands find it
@@ -768,7 +795,7 @@ def cmd_tick(a, loop=False):
         st = load()
         out = tick(st)
         save(st)
-        if out["jira"] or out["notify"] or out["finished"] or not loop:
+        if out["ticket"] or out["notify"] or out["finished"] or not loop:
             if out["finished"]:
                 out["cost_hint"] = "run `orch.py cost` for the final total"
             print(json.dumps(out, indent=1))
@@ -784,20 +811,20 @@ def cmd_status(a):
     for k, t in st["tasks"].items():
         tok = rows.get(f"{t['key']}@{os.path.basename(trepo(st, t))}", {})
         n = sum(x["output"] + x["input"] + x["cache_write"] for x in tok.values())
-        print(f"{k:22} {t['status']:12} round {t['round']}/{MAX_ROUNDS}  PRs {t['prs'] or '-'}  jira {t['jira']:11} "
+        print(f"{k:22} {t['status']:12} round {t['round']}/{MAX_ROUNDS}  PRs {t['prs'] or '-'}  ticket {t['ticket']:11} "
               f"parents {','.join(t['parents']) or '-'}  worker {wname(t)}  ~{n/1000:,.0f}k new tokens")
 
 
-def cmd_set_jira(a):
+def cmd_set_ticket(a):
     st = load()
     hits = [t for t in st["tasks"].values() if t["key"] == a.key or t["id"] == a.key]
     if not hits:
         sys.exit(f"{a.key}: no such ticket or task")
-    for t in hits:  # a ticket spanning several repos has one Jira status
+    for t in hits:  # a ticket spanning several repos has one tracker status
         if a.to.startswith("failed:"):
-            t.setdefault("jira_failed", {})[a.to.split(":", 1)[1]] = True
+            t.setdefault("ticket_failed", {})[a.to.split(":", 1)[1]] = True
         else:
-            t["jira"] = a.to
+            t["ticket"] = a.to
     save(st)
 
 
@@ -892,15 +919,15 @@ def cmd_adopt_v1(a):
             status = "merged" if wt else "completed"
         o = {"key": k, "repo": repo, "title": t.get("title") or "", "description": t.get("description") or "",
              "branch": t.get("branch") or "", "parents": [p for p in parents(t) if p in needed],
-             "status": status, "jira": t.get("jira") or "none",
+             "status": status, "ticket": t.get("jira") or "none",
              "wait_for_merge": len(parents(t)) > 1}  # v1 waited for merge on multi-parent tasks
         if wt and t.get("name"):
             o["worker_name"] = t["name"]
         if not o["branch"] or not o["title"]:
-            o["_todo"] = "fill branch/title/description from Jira before init"
+            o["_todo"] = "fill branch/title/description from the tracker before init"
         out.append(o)
     pathlib.Path(a.out).write_text(json.dumps(out, indent=1))
-    print(f"{len(out)} tasks written to {a.out} ({sum(1 for o in out if '_todo' in o)} need branch/title from Jira)")
+    print(f"{len(out)} tasks written to {a.out} ({sum(1 for o in out if '_todo' in o)} need branch/title from the tracker)")
 
 
 def cmd_hold(a):
@@ -931,7 +958,7 @@ def main():
     p = sp.add_parser("watch"); p.add_argument("--every", type=int, default=60); p.set_defaults(f=lambda a: cmd_tick(a, True))
     p = sp.add_parser("tick"); p.set_defaults(f=cmd_tick, every=0)
     sp.add_parser("status").set_defaults(f=cmd_status)
-    p = sp.add_parser("set-jira"); p.add_argument("key"); p.add_argument("to"); p.set_defaults(f=cmd_set_jira)
+    p = sp.add_parser("set-ticket", aliases=["set-jira"]); p.add_argument("key"); p.add_argument("to"); p.set_defaults(f=cmd_set_ticket)
     p = sp.add_parser("retry"); p.add_argument("key"); p.add_argument("message"); p.set_defaults(f=cmd_retry)
     p = sp.add_parser("signal"); p.add_argument("what", choices=["impl_done", "blocked", "pr_open", "reject"])
     p.add_argument("--pr"); p.add_argument("--worker"); p.add_argument("--findings"); p.set_defaults(f=cmd_signal)

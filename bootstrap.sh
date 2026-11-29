@@ -91,6 +91,13 @@ if [ ! -e "$HOME/.claude/settings.json" ]; then
   echo "Seeded ~/.claude/settings.json from docs/claude-settings.personal.json"
 fi
 
+# 5b. Per-machine settings the skills read (research folder, ticket tracker). Never overwritten.
+if [ ! -e "$HOME/.claude/machine.json" ]; then
+  mkdir -p "$HOME/.claude"
+  cp "$REPO/docs/machine.example.json" "$HOME/.claude/machine.json"
+  echo "NOTE: edit ~/.claude/machine.json: research_dir and tracker (see claude/.claude/skills/orchestrate/trackers.md)."
+fi
+
 # 6. Login shell
 if [ "$(basename "${SHELL:-}")" != "zsh" ]; then
   echo "NOTE: your login shell is ${SHELL:-unknown}. Switch with:  chsh -s \"$(command -v zsh)\"  then log out and back in."

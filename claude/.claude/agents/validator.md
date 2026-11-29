@@ -30,7 +30,7 @@ Reply with one line and stop.
 
 **Pass:**
 1. If a PR for the branch already exists (your first message says so), do not open another.
-2. Otherwise open a **draft PR** with the `create-pr` skill: base `<base>` (a parent task's branch when stacked, not main), title `prefix(<KEY>): short summary`, the Jira link in the description.
+2. Otherwise open a **draft PR**: base `<base>` (a parent task's branch when stacked, not main), title `prefix(<KEY>): short summary`, and in the description what changed and the ticket's link (the `Link:` line in your first message; none for `NOTICKET-*`). Use the `create-pr` skill if it exists on this machine, else `gh pr create --draft --base <base> --title ... --body ...`.
 3. `python3 ~/.claude/skills/orchestrate/scripts/orch.py signal pr_open --pr <url>`, reply with the PR URL, and stop.
 
 ## Never

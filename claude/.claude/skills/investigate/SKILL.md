@@ -1,6 +1,6 @@
 ---
 name: investigate
-description: Run an investigation and store the findings as a categorised Markdown note in the Obsidian vault (~/Desktop/Vault/Research/<Area>/), optionally shaped like a Technical Design Doc (`/investigate tdd <topic>`). Only runs when the user types /investigate.
+description: Run an investigation and store the findings as a categorised Markdown note in the research folder (research_dir in ~/.claude/machine.json, <Area>/ subfolders), optionally shaped like a Technical Design Doc (`/investigate tdd <topic>`). Only runs when the user types /investigate.
 disable-model-invocation: true
 ---
 
@@ -12,11 +12,11 @@ Usage: `/investigate [tdd] <topic>`. The topic is whatever follows. A leading `t
 
 ## Destination
 
-- Vault: `~/Desktop/Vault`
-- Folder: `Research/<Area>/`, exactly one level of area folders. Never nest deeper.
+- Research folder (`RESEARCH` below): `research_dir` in `~/.claude/machine.json`, per machine (`jq -r .research_dir ~/.claude/machine.json`, expand a leading `~`). If the file or the key is missing, or the folder does not exist, stop and tell the user to set it; do not guess a path or create one.
+- Folder: `RESEARCH/<Area>/`, exactly one level of area folders. Never nest deeper.
 - Filename: `YYYY-MM-DD <Title Case Topic>.md`, e.g. `2026-09-08 Consent Management Extensibility.md`
 - Date is today's date from the session context.
-- Helper files (scripts, JSON dumps, CSVs) go in `Research/<Area>/_files/`, never next to the notes. Name them `YYYY-MM-DD <Topic> - <what>.<ext>` and link them from the note.
+- Helper files (scripts, JSON dumps, CSVs) go in `RESEARCH/<Area>/_files/`, never next to the notes. Name them `YYYY-MM-DD <Topic> - <what>.<ext>` and link them from the note.
 
 ## Steps
 
@@ -24,7 +24,7 @@ Usage: `/investigate [tdd] <topic>`. The topic is whatever follows. A leading `t
 
 Restate the question in one line, then pick the area:
 
-1. `ls -d ~/Desktop/Vault/Research/*/` to list the existing areas.
+1. `ls -d RESEARCH/*/` to list the existing areas.
 2. Pick the one that fits. Do not create near-duplicates (`Testing` next to `Test Tooling`).
 3. If nothing fits, propose a new Title Case area name.
 
@@ -34,7 +34,7 @@ If the question has two materially different readings, a new area is needed, or 
 
 ### 2. Check for prior work
 
-Search all areas, not just the chosen one: `ls -R ~/Desktop/Vault/Research/` and `rg -il "<keywords>" ~/Desktop/Vault/Research`.
+Search all areas, not just the chosen one: `ls -R RESEARCH/` and `rg -il "<keywords>" RESEARCH`.
 
 - **Same topic, same day** → update that note in place.
 - **Same topic, earlier date** → new note, and `[[wikilink]]` both ways. Set the old note's `status: superseded`.
@@ -147,7 +147,7 @@ Never copy the template's guiding questions into the note: write answers, not pr
 - `area` must equal the folder name.
 - `type` and `status` take only the values listed. Do not invent new ones.
 - `format` is `free` unless the TDD shape is used.
-- `tags`: reuse existing tags. Check first with `rg -h "^tags:" ~/Desktop/Vault/Research | sort | uniq -c | sort -rn`. Do not tag the area or type again, and do not add a generic `research` tag, since the folder and properties already say that.
+- `tags`: reuse existing tags. Check first with `rg -h "^tags:" RESEARCH | sort | uniq -c | sort -rn`. Do not tag the area or type again, and do not add a generic `research` tag, since the folder and properties already say that.
 - `status: draft` while the user is still iterating, `stable` once they accept it, `superseded` when a newer note replaces it.
 
 ## Iterating on an existing note
