@@ -20,13 +20,21 @@ Commands (run from the orchestrator's terminal; the run is bound to it. Add --ru
   retry KEY "message"                           reset rounds and wake the worker (after `stuck`)
   cost [--repo PATH] [--since EPOCH]            token totals (dollars if prices.json is filled)
   adopt-v1 <v1 state.json> [--out tasks.json]   convert an orchestrate (v1) run into a tasks.json for init
+  ephemeral on|off|status                       switch runtime validation (migrations, ephemeral API tests) for the current run
+  revalidate KEY                                run the validator again on a task whose PR is already open
+  envs                                          each task's own ephemeral env (created by its validator, deleted after merge)
   hold KEY "reason" | hold KEY --release        keep a merged task from going Done / being cleaned up (external condition)
+  signal needs_user --note "<question>"         a validator asks the user something (through the orchestrator)
+  creds list | check NAME... | set NAME=VALUE... [--stdin] | unset NAME | run -- <command>
+                                                test credentials (never printed; `run` injects them as env vars)
+  lock NAME [--release] [--wait MIN]            one validator at a time per ephemeral env + service
   start "<request>"                             launch the orchestrator agent in a new tab (used by the skill)
   signal impl_done|blocked|pr_open|reject       how worker/validator sessions report (labels + messages)
 
 Env: ORCH_DRY=1 prints launches instead of running them.
 """
 import argparse
+import hashlib
 import json
 import os
 import pathlib
@@ -49,8 +57,15 @@ PARENT_OK = ("pr_open", "in_review", "merged", "completed")
 
 LEASE = "Bash(git push --force-with-lease*)"  # rebase grant; a deny in ~/.claude/settings.json still wins, it must only match plain --force/-f
 SCRIPTS = "Bash(python3 *)"  # run-checks, orch.py signal
-WORKER_ALLOW = f"Bash(git *),Bash(gh pr view*),Bash(gh pr checks*),Bash(gh run *),Bash(make *),{SCRIPTS},{LEASE}"
-VALIDATOR_ALLOW = f"Bash(git *),Bash(gh *),Bash(make *),{SCRIPTS},{LEASE},mcp__github__create_pull_request"
+WORKER_ALLOW = f"Bash(git *),Bash(gh pr view*),Bash(gh pr checks*),Bash(gh pr edit*),Bash(gh run *),Bash(make *),{SCRIPTS},{LEASE}"
+EPHEMERAL_ALLOW = ",".join((  # ephemeral-env validation: deploy or dev-mode the service, read the cluster, send requests
+    "Bash(tf env create*)", "Bash(tf env change*)",  # create the task's own env, then restore the user's current one
+    "Bash(tf env deploy*)", "Bash(tf env dev*)", "Bash(tf env info*)", "Bash(tf env extend*)", "Bash(tf update*)",
+    "Bash(kubectl --context dev -n * get *)", "Bash(kubectl --context dev -n * logs *)",
+    "Bash(kubectl --context dev -n * rollout status *)", "Bash(kubectl --context dev -n * port-forward *)",
+    "Bash(tilt *)", "Bash(curl *)", "Bash(aws ecr describe-images*)", "Bash(pkill -INT -f tf env dev*)"))
+EPHEMERAL_DENY = "Bash(tf env delete*)"  # agents never delete an env: the engine does, after the PR is merged
+VALIDATOR_ALLOW = f"Bash(git *),Bash(gh *),Bash(make *),{SCRIPTS},{LEASE},{EPHEMERAL_ALLOW},mcp__github__create_pull_request"
 MACHINE_FILE = pathlib.Path.home() / ".claude" / "machine.json"
 SKILLS_DIR = pathlib.Path.home() / ".claude" / "skills"
 
@@ -79,7 +94,7 @@ ORCH_ALLOW = f"Bash(python3 *),Bash(git *),Bash(gh *),Bash(hc *),Bash(cat *),Bas
 DENY = ("Bash(gh pr merge*),Bash(gh pr ready*),Bash(git push --force *),Bash(git push -f *),"
         "Bash(git push origin --delete*),Bash(git branch -D*)")
 WORKER_DENY = DENY + ",Bash(gh pr create*)"
-VALIDATOR_DENY = DENY + ",Edit,Write,NotebookEdit"
+VALIDATOR_DENY = DENY + ",Edit,Write,NotebookEdit," + EPHEMERAL_DENY
 ORCH_DENY = DENY + ",Edit,Write,NotebookEdit" + TRACKER_DENY
 
 
@@ -102,7 +117,8 @@ def repo_root(start=None):
     return str(pathlib.Path(r.stdout.strip()).parent)
 
 
-STATE_ROOT = pathlib.Path.home() / ".local" / "state" / "orchestrate" / "runs"  # own subfolder: old v1 state lives one level up
+# ORCH_STATE_DIR points tests at a throwaway folder so they never touch real runs, locks or credentials
+STATE_ROOT = pathlib.Path(os.environ.get("ORCH_STATE_DIR") or pathlib.Path.home() / ".local" / "state" / "orchestrate") / "runs"
 RUN_ARG = None
 
 
@@ -132,6 +148,12 @@ def state_file():
         if (d / "latest").exists():
             return d / (d / "latest").read_text().strip() / "state.json"
     sys.exit("no run found for this terminal: run `orch.py init` first (or pass --run <id>)")
+
+
+def ephemeral_on(st):
+    """Runtime validation is on if the run was started with --ephemeral, or `orch.py ephemeral on` was run
+    (a marker file next to the state, so a live run can be switched without racing its watch loop)."""
+    return bool(st.get("ephemeral")) or (pathlib.Path(st["_file"]).parent / "ephemeral").exists()
 
 
 def load():
@@ -374,6 +396,14 @@ def launch_validator(st, t):
     name = t.get("validator_name") or tname(t, "validator")
     t["validator_name"] = name
     worker = wname(t)
+    if name in hc_live():  # validators stay alive until the task completes: wake it for the next round
+        hc_label(name, state="working", round=t["round"])
+        existing = f" The PR already exists ({t['prs']}): do not open another." if t.get("prs") else ""
+        hc_send(name, f"[orchestrator] The worker pushed a new commit for {key} (round {t['round']}/{MAX_ROUNDS}). "
+                      f"Re-validate from scratch: re-run every check and scenario, do not rely on earlier results, "
+                      f"and confirm each finding you raised before is fixed.{existing} "
+                      f"Runtime validation is {'ON' if ephemeral_on(st) else 'OFF'}. Give your verdict the usual way.")
+        return
     argv = ["claude", "--permission-mode", "auto", "--add-dir", trepo(st, t),
             "--agent", "validator",
             "--allowedTools", VALIDATOR_ALLOW, "--disallowedTools", VALIDATOR_DENY]
@@ -382,7 +412,8 @@ def launch_validator(st, t):
     hc_label(name, role="validator", task=key, state="working", round=t["round"])
     existing = f" A PR already exists ({t['prs']}): do not open another, just report." if t.get("prs") else ""
     hc_send(name, f"{ticket_block(t)}\n\nBranch: {t['branch']}  Base: origin/{t['base']}\n"
-                  f"Worker terminal: {worker}   Your terminal: {name}   Round: {t['round']}/{MAX_ROUNDS}.{existing}\nStart now.")
+                  f"Worker terminal: {worker}   Your terminal: {name}   Round: {t['round']}/{MAX_ROUNDS}.{existing}\n"
+                  f"Ephemeral-env validation of backend changes: {'ON' if ephemeral_on(st) else 'OFF (skip that stage, list manual steps in the PR comment instead)'}.\nStart now.")
 
 
 SIGNAL = "python3 ~/.claude/skills/orchestrate/scripts/orch.py signal impl_done"
@@ -478,6 +509,92 @@ def retarget(st, t, out):
     t["retargeted"] = True
 
 
+REVIEW_ROUNDS = 2          # review rounds handled automatically per PR; more comments than that go to the user
+REVIEW_EVERY = 120         # seconds between looks at a PR's review comments
+
+
+def gh_list(repo_dir, path):
+    """All items of a paginated GitHub API list, as a python list (empty on error)."""
+    r = sh(["gh", "api", path, "--paginate", "--jq", ".[]"], cwd=repo_dir)
+    out = []
+    for line in r.stdout.splitlines():
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            pass
+    return out
+
+
+def nonblocking_note(body):
+    """Does the review's summary carry a note of its own ("one non-blocking note: ...")? Deliberately narrow:
+    summaries often list descriptive bullets, so only the reviewer's own severity words count."""
+    t = re.sub(r"\bno (?:other |further |more )?(?:non-?blocking|blocking)(?: issues?| notes?| concerns?)?", "", (body or "").lower())
+    return bool(re.search(r"non-?blocking|\bblocking\b|\bnits?\b|\bsuggest", t))
+
+
+def review_phase(st, t, out, pr):
+    """Claude's CI review of a ready PR. Its comments go to the worker (it fixes or answers each one, once); other
+    people's comments only notify the user; after REVIEW_ROUNDS rounds, new comments notify the user too."""
+    r = t.setdefault("review", {"seen": [], "rounds": 0, "summary": "", "humans": [], "checked": 0})
+    if time.time() - r["checked"] < REVIEW_EVERY:
+        return
+    first_look, r["checked"] = not r["checked"], time.time()
+    checks = [c for c in (pr.get("statusCheckRollup") or [])
+              if "claude" in (c.get("workflowName") or "").lower() or (c.get("name") or "").lower() == "review"]
+    if any(c.get("status", "COMPLETED").upper() != "COMPLETED" for c in checks):
+        return  # the review is still running (a new push cancels and restarts it)
+    repo = trepo(st, t)
+    if not st.get("me"):
+        st["me"] = sh(["gh", "api", "user", "--jq", ".login"]).stdout.strip()
+    if not t.get("slug"):
+        t["slug"] = sh(["gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"], cwd=repo).stdout.strip()
+    n, bots, me = pr["number"], st.get("review_bots") or ["claude[bot]"], st["me"]
+    inline = gh_list(repo, f"repos/{t['slug']}/pulls/{n}/comments")
+    issue = gh_list(repo, f"repos/{t['slug']}/issues/{n}/comments")
+    answered = {c.get("in_reply_to_id") for c in inline if c.get("in_reply_to_id")}
+    new_bot = [c for c in inline if c["user"]["login"] in bots and not c.get("in_reply_to_id") and c.get("line")
+               and c["id"] not in r["seen"] and c["id"] not in answered]
+    summaries = [c for c in issue if c["user"]["login"] in bots]
+    summary = summaries[-1]["body"] if summaries else ""
+    shash = hashlib.sha1(summary.encode()).hexdigest()[:12]
+    note = summary if (summary and shash != r["summary"] and nonblocking_note(summary)) else ""
+    humans = [c for c in inline + issue if c["user"]["type"] != "Bot" and c["user"]["login"] != me and c["id"] not in r["humans"]]
+    if humans and first_look:  # what was already there when we started watching is not news
+        r["humans"] += [c["id"] for c in humans]
+        humans = []
+    if humans:  # someone else's review comments are for the user, never the worker
+        r["humans"] += [c["id"] for c in humans]
+        who = ", ".join(sorted({c["user"]["login"] for c in humans}))
+        notify(out, t, f"human-review-{max(c['id'] for c in humans)}",
+               f"{t['id']}: {len(humans)} new comment(s) from {who} on PR #{n}: {pr.get('url', '')}. These are yours; I do not act on them.")
+    if not (new_bot or note):
+        r["summary"] = shash
+        return
+    r["seen"] += [c["id"] for c in new_bot]
+    r["summary"] = shash
+    if r["rounds"] >= REVIEW_ROUNDS:
+        notify(out, t, f"review-cap-{pr['headRefOid'][:7]}",
+               f"{t['id']}: Claude's review left new comments on PR #{n} after {REVIEW_ROUNDS} automatic review rounds, "
+               f"so I stopped. Please have a look: {pr.get('url', '')}")
+        return
+    r["rounds"] += 1
+    items = "\n\n".join(f"- comment id {c['id']} on `{c['path']}:{c['line']}`:\n{c['body'][:1500]}" for c in new_bot[:12])
+    text = (f"[orchestrator] Claude's CI review left feedback on PR #{n} (review round {r['rounds']}/{REVIEW_ROUNDS}). "
+            f"You handle Claude's comments; any person's comments are the user's, never touch them.\n"
+            f"For each comment decide whether it is right and in scope for this ticket. If it is, fix it (small and focused). If it is "
+            f"wrong, out of scope or already handled, change nothing for it. Reply ONCE to each inline comment, saying what you changed or "
+            f"why you did not: `python3 ~/.claude/skills/review-comments/scripts/reply_review.py {n} <comment id> --text \"...\"` "
+            f"(it posts as the user, marked as automated, and only works on Claude's comments). If a comment is only about the PR "
+            f"description, update it with `gh pr edit` and keep everything between the validation markers untouched. If you are unsure "
+            f"whether to apply something, do not guess: `python3 ~/.claude/skills/orchestrate/scripts/orch.py signal needs_user --note \"...\"` and stop.\n"
+            f"When done: if you changed code, commit and push, then `... signal impl_done` (the validator re-checks); if you changed "
+            f"nothing, `... signal review_handled`.\n\n"
+            + (f"Inline comments:\n{items}\n\n" if items else "")
+            + (f"Note from the review summary:\n{note[:1500]}" if note else ""))
+    t["status"] = "implementing"
+    wake_worker(st, t, text)
+
+
 def pr_phase(st, t, out):
     pl = prs(st, t)
     if not pl:
@@ -509,6 +626,9 @@ def pr_phase(st, t, out):
             wake_worker(st, t, f"[orchestrator] CI failed on PR #{p['number']}. Fix it, commit, push, then set your "
                            f"label state=impl_done. Failing log:\n{failing_logs(st, t)}")
             return
+    ready = [p for p in open_ if not p["isDraft"]]
+    if ready and t["status"] == "in_review":
+        review_phase(st, t, out, ready[0])
 
 
 def tick(st):
@@ -528,21 +648,41 @@ def tick(st):
                     want_ticket(st, out, t, "in_progress")
             elif s == "implementing":
                 w = wname(t)
-                if hc_labels(w).get("state") == "impl_done":
+                wl = hc_labels(w)
+                if wl.get("state") == "impl_done":
                     t["status"] = "validating"
                     launch_validator(st, t)
+                elif wl.get("state") == "review_handled":  # answered the review without changing code: back to waiting
+                    t["status"] = "in_review"
+                    hc_label(w, state="idle")
+                elif wl.get("state") == "needs_user":
+                    notify(out, t, f"needs-user-{wl.get('ask', '0')}",
+                           f"The worker of {key} needs your input: {wl.get('note', '')} (more context: `hc read {w}`). "
+                           f"Ask the user, then wake it with the answer: `hc label {w} state=working` and "
+                           f"`hc send {w} \"[orchestrator] <answer>\"`.")
                 elif w not in live and not DRY:
                     notify(out, t, "worker-gone", f"The worker terminal for {key} is gone without finishing.")
                 want_ticket(st, out, t, "in_progress")
             elif s == "validating":
                 v = vname(t)
-                state = hc_labels(v).get("state")
-                if state == "pr_open":
+                labels = hc_labels(v)
+                state = labels.get("state")
+                if labels.get("env"):
+                    t["env"] = labels["env"]  # the task's own ephemeral env, created by its validator
+                if state == "needs_creds":
+                    notify(out, t, f"needs-creds-{labels.get('ask', '0')}",
+                           f"The validator of {key} needs test credentials: {labels.get('note', '')}. "
+                           f"Ask the user, store them with `orch.py creds set --stdin`, then wake it: "
+                           f"`hc label {v} state=working` and `hc send {v} \"[orchestrator] credentials stored, continue\"`.")
+                elif state == "needs_user":
+                    notify(out, t, f"needs-user-{labels.get('ask', '0')}",
+                           f"The validator of {key} needs your input: {labels.get('note', '')} "
+                           f"(more context: `hc read {v}`). Ask the user, then wake it with the answer: "
+                           f"`hc label {v} state=working` and `hc send {v} \"[orchestrator] <answer>\"`.")
+                elif state == "pr_open":
                     t["status"] = "pr_open"
-                    hc_stop(v)
                 elif state == "rejected":
                     t["round"] += 1
-                    hc_stop(v)
                     if t["round"] >= MAX_ROUNDS:
                         stuck(out, t, "Validation keeps failing")
                     else:
@@ -554,6 +694,8 @@ def tick(st):
                 pr_phase(st, t, out)
             elif s == "merged":
                 pr_phase(st, t, out)
+                if t["status"] == "merged":
+                    delete_env(st, t, out)
                 if t["status"] == "merged" and not t.get("hold") and (not t.get("ticket_enabled", True) or t["ticket"] == "done"):
                     complete(st, t, out)
         except Exception as e:  # keep the watch alive; tell the LLM once
@@ -561,6 +703,35 @@ def tick(st):
     if all(t["status"] == "completed" for t in tasks.values()):
         out["finished"] = True
     return out
+
+
+ENV_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{2,40}$")
+
+
+def delete_env(st, t, out):
+    """Delete the task's own ephemeral env once its PR is merged. Only an env its validator reported (label env),
+    never the one in the user's tf config."""
+    ns = t.get("env") or (hc_labels(vname(t)).get("env") if hc_get(vname(t)) else None)
+    if not ns or t.get("env_deleted"):
+        return
+    if not ENV_NAME.match(ns):
+        notify(out, t, "env-name", f"{t['id']}: refusing to delete env with odd name {ns!r}")
+        return
+    if DRY:
+        print(f"DRY tf env delete --env {ns}")
+        t["env"] = ns
+        return
+    current = sh(["tf", "env", "info", "-q", "--kind", "tf"]).stdout.split()
+    if ns in current:
+        notify(out, t, "env-is-current", f"{t['id']}: env {ns} is the one in your tf config, so I did not delete it. "
+               f"Delete it yourself with `tf env delete --env {ns}` when you are done with it.")
+        return
+    r = sh(["tf", "env", "delete", "--env", ns])
+    if r.returncode:
+        notify(out, t, "env-delete-failed", f"{t['id']}: could not delete env {ns} ({r.stderr.strip()[:120]}). "
+               f"It expires on its own after its TTL (24h by default).")
+        return
+    t["env"], t["env_deleted"] = ns, True
 
 
 def complete(st, t, out):
@@ -575,6 +746,7 @@ def complete(st, t, out):
                    f"{'uncommitted changes' if dirty else 'unpushed commits'}; left in place.")
             t["status"] = "completed"
             return
+    delete_env(st, t, out)
     hc_stop(wname(t))
     hc_stop(vname(t))
     if os.path.isdir(wt) and not DRY:
@@ -756,7 +928,7 @@ def cmd_init(a):
     d = STATE_ROOT / run
     d.mkdir(parents=True)
     st = {"run": run, "root": root, "bases": bases, "cap": a.cap, "started": time.time(),
-          "anchor": os.environ.get("HC_TERMINAL_ID", ""), "ignore_checks": a.ignore_check or [], "tasks": {},
+          "anchor": os.environ.get("HC_TERMINAL_ID", ""), "ignore_checks": a.ignore_check or [], "ephemeral": bool(a.ephemeral), "tasks": {},
           "_file": str(d / "state.json")}
     for t in tasks:
         k = t["key"]
@@ -807,7 +979,7 @@ def cmd_status(a):
     st = load()
     rows = run_cost_rows(st)
     repos = sorted({trepo(st, t) for t in st["tasks"].values()})
-    print(f"run {st['run']}  cap {st['cap']}  repos: {', '.join(os.path.basename(r) for r in repos)}")
+    print(f"run {st['run']}  cap {st['cap']}  runtime validation {'ON' if ephemeral_on(st) else 'OFF'}  repos: {', '.join(os.path.basename(r) for r in repos)}")
     for k, t in st["tasks"].items():
         tok = rows.get(f"{t['key']}@{os.path.basename(trepo(st, t))}", {})
         n = sum(x["output"] + x["input"] + x["cache_write"] for x in tok.values())
@@ -851,6 +1023,16 @@ def cmd_signal(a):
         hc_label(me, state="blocked")
     elif a.what == "pr_open":
         hc_label(me, state="pr_open", **({"pr": a.pr} if a.pr else {}))
+    elif a.what == "review_handled":
+        hc_label(me, state="review_handled")
+    elif a.what == "env_ready":
+        if not a.env:
+            sys.exit("env_ready needs --env <name>")
+        hc_label(me, env=a.env)
+    elif a.what == "needs_user":
+        hc_label(me, state="needs_user", ask=str(int(time.time())), note=(a.note or "")[:300])
+    elif a.what == "needs_creds":
+        hc_label(me, state="needs_creds", ask=str(int(time.time())), note=(a.note or "")[:150])
     elif a.what == "reject":
         if not (a.worker and a.findings):
             sys.exit("reject needs --worker and --findings")
@@ -919,7 +1101,7 @@ def cmd_adopt_v1(a):
             status = "merged" if wt else "completed"
         o = {"key": k, "repo": repo, "title": t.get("title") or "", "description": t.get("description") or "",
              "branch": t.get("branch") or "", "parents": [p for p in parents(t) if p in needed],
-             "status": status, "ticket": t.get("jira") or "none",
+             "status": status, "ticket": t.get("ticket") or "none",
              "wait_for_merge": len(parents(t)) > 1}  # v1 waited for merge on multi-parent tasks
         if wt and t.get("name"):
             o["worker_name"] = t["name"]
@@ -930,11 +1112,127 @@ def cmd_adopt_v1(a):
     print(f"{len(out)} tasks written to {a.out} ({sum(1 for o in out if '_todo' in o)} need branch/title from the tracker)")
 
 
+def cmd_ephemeral(a):
+    st = load()
+    marker = pathlib.Path(st["_file"]).parent / "ephemeral"
+    if a.state == "on":
+        marker.write_text("on")
+    elif a.state == "off":
+        marker.unlink(missing_ok=True)
+        st_flag = bool(st.get("ephemeral"))
+        if st_flag:
+            print("note: this run was started with --ephemeral; the marker is removed but the saved flag stays on")
+    print(f"runtime validation for run {st['run']}: {'ON' if ephemeral_on({**st, '_file': st['_file']}) else 'OFF'}")
+
+
+def cmd_revalidate(a):
+    """Run the validator again on a task that already has a PR (for example to test runtime validation on it)."""
+    st = load()
+    t = find_task(st, a.key)
+    if t["status"] not in ("pr_open", "in_review", "stuck"):
+        sys.exit(f"{t['id']} is {t['status']}: only tasks with a PR waiting (pr_open, in_review, stuck) can be re-validated")
+    t["status"] = "validating"
+    launch_validator(st, t)  # wakes the validator if it is alive, else starts a new one
+    save(st)
+    print(f"re-validating {t['id']}")
+
+
+def cmd_envs(a):
+    st = load()
+    rows = [(k, t.get("env"), "deleted" if t.get("env_deleted") else ("kept until merge" if t.get("env") else "-"))
+            for k, t in st["tasks"].items() if t.get("env")]
+    for k, ns, state in rows or [("(no task has an ephemeral env yet)", "", "")]:
+        print(f"{k:22} {ns or '':26} {state}")
+
+
 def cmd_hold(a):
     st = load()
     find_task(st, a.key)["hold"] = None if a.release else (a.reason or "on hold")
     save(st)
     print(("released " if a.release else "held ") + a.key)
+
+
+CRED_FILE = STATE_ROOT.parent / "credentials.json"  # ~/.local/state/orchestrate/credentials.json, mode 600, shared by all runs
+LOCK_DIR = STATE_ROOT.parent / "locks"
+
+
+def creds_load():
+    try:
+        return json.loads(CRED_FILE.read_text())
+    except Exception:
+        return {}
+
+
+def cmd_creds(a):
+    """Test credentials (account id, API key...). Values are never printed: validators run their commands through
+    `creds run`, which injects them as environment variables."""
+    c = creds_load()
+    if a.action != "run" and "--stdin" in a.items:  # argparse hands flags after the action to `items`
+        a.stdin = True
+        a.items = [x for x in a.items if x != "--stdin"]
+    if a.action == "list":
+        print(json.dumps(sorted(c)))
+    elif a.action == "check":
+        miss = [n for n in a.items if n not in c]
+        print("ok" if not miss else "missing: " + ", ".join(miss))
+        sys.exit(0 if not miss else 3)
+    elif a.action == "set":
+        pairs = [x for x in a.items]
+        if a.stdin:
+            pairs += [l.strip() for l in sys.stdin if "=" in l]
+        for p_ in pairs:
+            k, _, v = p_.partition("=")
+            c[k.strip()] = v.strip()
+        CRED_FILE.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(CRED_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump(c, f)
+        os.chmod(CRED_FILE, 0o600)
+        print("stored: " + ", ".join(sorted(c)))
+    elif a.action == "unset":
+        for k in a.items:
+            c.pop(k, None)
+        CRED_FILE.write_text(json.dumps(c))
+        print("stored: " + ", ".join(sorted(c)))
+    elif a.action == "run":
+        cmd = a.items[1:] if a.items and a.items[0] == "--" else a.items
+        if not cmd:
+            sys.exit("creds run -- <command>")
+        sys.exit(subprocess.run(cmd, env={**os.environ, **c}).returncode)
+
+
+def cmd_lock(a):
+    """One validator at a time per ephemeral env + service (dev mode replaces the running code).
+    Stale locks (owner terminal gone) are taken over. lock waits up to --wait minutes."""
+    d = LOCK_DIR / re.sub(r"[^A-Za-z0-9_.-]+", "_", a.name)
+    me = os.environ.get("HC_TERMINAL_ID", "?")
+    if a.release:
+        if d.exists() and (d / "owner").read_text().strip() == me:
+            (d / "owner").unlink()
+            d.rmdir()
+        print("released")
+        return
+    LOCK_DIR.mkdir(parents=True, exist_ok=True)
+    deadline = time.time() + a.wait * 60
+    while True:
+        try:
+            d.mkdir()
+            (d / "owner").write_text(me)
+            print(f"locked {a.name}")
+            return
+        except FileExistsError:
+            owner = (d / "owner").read_text().strip() if (d / "owner").exists() else ""
+            if owner and owner != me and not hc_get(owner):  # owner terminal is gone
+                (d / "owner").unlink(missing_ok=True)
+                d.rmdir()
+                continue
+            if owner == me:
+                print(f"already locked by you: {a.name}")
+                return
+            if time.time() > deadline:
+                print(f"LOCK BUSY: {a.name} is held by {owner}; not verified on ephemeral")
+                sys.exit(4)
+            time.sleep(15)
 
 
 def cmd_cost(a):
@@ -953,6 +1251,7 @@ def main():
     sp = ap.add_subparsers(dest="cmd", required=True)
     p = sp.add_parser("init"); p.add_argument("tasks"); p.add_argument("--cap", type=int, default=4); p.add_argument("--base")
     p.add_argument("--ignore-check", action="append", help="substring of a CI check name that must not count as a failure (repeatable)")
+    p.add_argument("--ephemeral", action="store_true", help="validators also test backend changes on an ephemeral env (needs test credentials)")
     p.add_argument("--context", help="markdown with decisions carried over from a previous run; the orchestrator reads it")
     p.set_defaults(f=cmd_init)
     p = sp.add_parser("watch"); p.add_argument("--every", type=int, default=60); p.set_defaults(f=lambda a: cmd_tick(a, True))
@@ -960,14 +1259,22 @@ def main():
     sp.add_parser("status").set_defaults(f=cmd_status)
     p = sp.add_parser("set-ticket", aliases=["set-jira"]); p.add_argument("key"); p.add_argument("to"); p.set_defaults(f=cmd_set_ticket)
     p = sp.add_parser("retry"); p.add_argument("key"); p.add_argument("message"); p.set_defaults(f=cmd_retry)
-    p = sp.add_parser("signal"); p.add_argument("what", choices=["impl_done", "blocked", "pr_open", "reject"])
-    p.add_argument("--pr"); p.add_argument("--worker"); p.add_argument("--findings"); p.set_defaults(f=cmd_signal)
+    p = sp.add_parser("signal"); p.add_argument("what", choices=["impl_done", "blocked", "pr_open", "reject", "needs_creds", "needs_user", "env_ready", "review_handled"])
+    p.add_argument("--pr"); p.add_argument("--note"); p.add_argument("--env"); p.add_argument("--worker"); p.add_argument("--findings"); p.set_defaults(f=cmd_signal)
     p = sp.add_parser("start"); p.add_argument("request", nargs="?"); p.set_defaults(f=cmd_start)
     p = sp.add_parser("adopt-v1"); p.add_argument("state"); p.add_argument("--out", default="tasks.json"); p.add_argument("--repo")
     p.set_defaults(f=cmd_adopt_v1)
+    p = sp.add_parser("ephemeral"); p.add_argument("state", choices=["on", "off", "status"]); p.set_defaults(f=cmd_ephemeral)
+    p = sp.add_parser("revalidate"); p.add_argument("key"); p.set_defaults(f=cmd_revalidate)
+    sp.add_parser("envs").set_defaults(f=cmd_envs)
     p = sp.add_parser("hold"); p.add_argument("key"); p.add_argument("reason", nargs="?"); p.add_argument("--release", action="store_true")
     p.set_defaults(f=cmd_hold)
     p = sp.add_parser("repos"); p.add_argument("root", nargs="?"); p.set_defaults(f=cmd_repos)
+    p = sp.add_parser("creds"); p.add_argument("action", choices=["list", "check", "set", "unset", "run"])
+    p.add_argument("items", nargs=argparse.REMAINDER); p.add_argument("--stdin", action="store_true")
+    p.set_defaults(f=cmd_creds)
+    p = sp.add_parser("lock"); p.add_argument("name"); p.add_argument("--release", action="store_true")
+    p.add_argument("--wait", type=int, default=30, help="minutes to wait for the lock"); p.set_defaults(f=cmd_lock)
     p = sp.add_parser("cost"); p.add_argument("--repo"); p.add_argument("--since", type=float); p.set_defaults(f=cmd_cost)
     a = ap.parse_args()
     RUN_ARG = a.run

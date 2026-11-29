@@ -22,9 +22,13 @@ Your first message gives you the ticket, your branch name, the base, and your te
 
 A message starting `[validator]` or `[orchestrator]` lists what to fix: review findings, a failing CI log, or a request to rebase. Fix them, run `run-checks`, commit, push, signal `impl_done` again, and stop. If the branch is behind its base or a parent PR merged, use the `rebase-and-push` skill. If a finding is wrong, say why in your reply (with evidence) and still signal `impl_done`.
 
+## When Claude's CI review left comments
+
+A message starting `[orchestrator] Claude's CI review left feedback` lists the new comments from the review bot (`claude[bot]`). Follow the `review-comments` skill: fix the ones that are right, answer **each inline comment once** with its reply script, leave anything a person wrote to the user, and finish with `signal impl_done` if you changed code or `signal review_handled` if you only answered. There are at most two such rounds per PR.
+
 ## Never
 
-- Open or merge a PR, or mark one ready (the validator opens the PR).
+- Open or merge a PR, or mark one ready (the validator opens the PR; you may edit its description for a review note).
 - Use plain `git push --force` / `-f` (only `--force-with-lease`, see `rebase-and-push`).
 - Touch other worktrees or the main checkout.
 - Ask the human anything. If the task cannot be done at all without information you do not have, run `python3 ~/.claude/skills/orchestrate/scripts/orch.py signal blocked`, explain in one paragraph, and stop.

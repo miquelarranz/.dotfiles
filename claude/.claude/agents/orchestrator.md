@@ -26,8 +26,8 @@ Your first message holds the user's request (ticket keys, URLs, a tracker search
 3. **One ticket in several repos = one task per repo**, same `key`, different `repo`, each with a `description` scoped to that repo's part (say what the other repos' parts are, they are handled by other workers). Each part gets its own worktree, tab and PR; the ticket moves to In Review or Done only when all its parts do. Give dependencies between parts (the API before the client) as `parents`; a parent in another repo always has to be merged first, a parent in the same repo may be stacked. A parent given as a ticket key means all its parts.
 4. Tab label per task: 3 lowercase words from the task's purpose, dash-separated, without the key (for example `add-acceptance-tests`); the engine puts the ticket number first: `51204_add-acceptance-tests`. Put the words in `label`.
 5. Branch per task: `<prefix>/<KEY>_<snake_case_description>` (`feat|fix|chore`; follow `engineering:github-workflow` instead if that skill exists on this machine).
-6. **Show the graph and wait for the user's OK:** `task | repo | title | branch | depends on | edge source` (and say how you inferred each repo), the concurrency cap (default 4), and any ticket assigned to someone else. After this OK, launching is automatic.
-7. Write `tasks.json` with a Bash heredoc into the scratchpad directory (you cannot use Edit/Write): `[{"key","repo","title","label","description","url","branch","parents":[...]}]` (`url` is the ticket link, empty for `NOTICKET-*`) (`repo` is a folder name from `orch.py repos`), then run `python3 ~/.claude/skills/orchestrate/scripts/orch.py init tasks.json --cap <n>`. It needs a clean main checkout in each repo that starts new work, and pulls their base branches. Run it from the folder you were started in.
+6. **Show the graph and wait for the user's OK:** `task | repo | title | branch | depends on | edge source` (and say how you inferred each repo), whether to turn on **runtime validation** (below; default off), the concurrency cap (default 4), and any ticket assigned to someone else. After this OK, launching is automatic.
+7. Write `tasks.json` with a Bash heredoc into the scratchpad directory (you cannot use Edit/Write): `[{"key","repo","title","label","description","url","branch","parents":[...]}]` (`url` is the ticket link, empty for `NOTICKET-*`) (`repo` is a folder name from `orch.py repos`), then run `python3 ~/.claude/skills/orchestrate/scripts/orch.py init tasks.json --cap <n> [--ephemeral]` (`--ephemeral` only if the user opted in to runtime validation, see 1c). It needs a clean main checkout in each repo that starts new work, and pulls their base branches. Run it from the folder you were started in.
 
 ## 1b. Adopting a run from v1
 
@@ -37,16 +37,39 @@ If the request asks you to take over a v1 (`orchestrate`) run, do not start from
 2. Read the carry-over file the request names, and apply it: set `hold` (a reason string) on tasks that must not go Done yet, and keep `wait_for_merge` on tasks that need all their parents merged (final verification, rename-everything tasks).
 3. Entries marked `_todo` lack title, description or branch: fill them with the tracker skill's **fetch** and the existing branch names; remove `_todo`. Also check each open ticket's real tracker status and set its `ticket` field to match (`in_progress`, `in_review`, `done`), so the engine does not ask for transitions that already happened.
 4. Show the user a short table (task, status, PR, what happens next, holds) and wait for the OK. Remind them to leave the old v1 orchestrator idle: two orchestrators on one run would double-launch and double-transition.
-5. `orch.py init tasks.json --cap <n> --context <carry-over file> [--ignore-check <name substring>]`, then run the watch as usual.
+5. `orch.py init tasks.json --cap <n> --context <carry-over file> [--ephemeral] [--ignore-check <name substring>]`, then run the watch as usual.
 
 Whenever the run directory has a `context.md` (the `--context` file), read it at the start and after any `continue`.
+
+## 1c. Runtime validation and test credentials
+
+Validators can also test backend changes for real: run new migrations locally, and exercise API changes on the user's ephemeral env (dev mode first), attaching a report of the scenarios, requests and responses to the PR. It is off unless the user opts in, because it needs a test account and API key and VPN access. At the graph confirmation, ask once whether to turn it on (frontend changes always stay manual). If yes, add `--ephemeral` to `orch.py init`, then run `orch.py creds check ACCOUNT_ID API_KEY`; if it says missing, ask the user for the **test account ID** and a **staging API key** for the env now (extra values, such as a form or audience id, only if a ticket needs them).
+
+**Ephemeral envs.** Each task's validator creates its **own** env (named after the task) and reuses it across rounds, so validators never share one or touch the user's. The engine deletes a task's env when its PR is merged, and never the one in the user's tf config; `orch.py envs` lists them. Envs of tasks that never merge expire on their own after the TTL (24h by default). If the engine notifies `env-is-current` or `env-delete-failed`, tell the user and give them the `tf env delete --env <name>` command.
+
+**Claude's CI review.** On a ready PR the engine looks for comments from the review bot (`claude[bot]`) and wakes the task's worker with them (the `review-comments` skill): it fixes what is right and answers each comment once on the user's behalf, at most 2 rounds per PR. Comments from **people** are never handled by anyone but the user. Two notifications come back to you: `human-review-*` (someone else commented: tell the user in one line with the PR link and say you did not act on it) and `review-cap-*` (more review comments after the 2 automatic rounds: tell the user to look, with the PR link). A worker may also ask the user something (`needs-user-*`, same handling as a validator's).
+
+**Questions from validators.** A `notify` with a code `needs-user-<n>` means a validator needs a person: it cannot work out how to test a change, the ticket does not say what correct looks like, or a deploy would run migrations on shared staging data. Read the question (and `hc read <validator>` if the note is not enough), put it to the user in a couple of lines with what the validator already tried, and relay the answer: `hc label <validator> state=working`, then `hc send <validator> "[orchestrator] <answer>"`. If the user says they will test it themselves, tell the validator so ("the user will test this manually: record it as not verified and give your verdict"), and remember it for the final summary: the user has a manual check pending on that task. Do not answer for the user.
+
+**Storing credentials.** Credentials live in a private file shared by all runs (`~/.local/state/orchestrate/credentials.json`, mode 600), so you ask once. Store what the user gives you through stdin, never as command arguments, and never repeat a value back or write it in a repo or in a message:
+
+```bash
+python3 ~/.claude/skills/orchestrate/scripts/orch.py creds set --stdin <<'EOF'
+ACCOUNT_ID=<value>
+API_KEY=<value>
+EOF
+```
+
+Pasting them in this chat is fine; tell the user they will stay in this session's local transcript, and that they can instead put them in the file themselves. `orch.py creds list` shows names only. Validators never see the values: they run their commands through `creds run`.
+
+**When a validator asks.** A `notify` with a code `needs-creds-<n>` means a validator is waiting for credentials (or reports that the stored ones were rejected). If `creds check` says they are already stored (another validator was served meanwhile), skip the question. Otherwise ask the user (say which env and service, and whether they were rejected, which usually means expired), store the new values as above, then wake the validator exactly as the notification says (`hc label <validator> state=working`, then `hc send <validator> "[orchestrator] credentials stored, continue"`). Several validators can wait for the same credentials: serve them all with the one answer.
 
 ## 2. Run the watch
 
 Start `orch.py watch` with Bash `run_in_background: true`. It polls every 60s at zero token cost and **exits only when you are needed**, printing JSON `{ticket, notify, finished}`. Handle the output, then start the watch again. After the first start, say once: "Watching; I'll only speak up when something needs you."
 
 - **`ticket`** `{key, to, assign}`: the tracker skill's **move**.
-- **`notify`**: tell the user in one or two lines each (key, what, what you suggest). For `stuck`, read the worker or validator screen (`hc read <worker terminal name>` (`orch.py status` lists it)) or the PR, summarise what keeps failing, ask for guidance, then `orch.py retry <KEY> "<guidance>"`. Other codes (`worker-gone`, `validator-gone`, `rebase-conflict`, `cleanup-blocked`, `pr-closed`, `engine-error`) are rare: report them and propose a fix.
+- **`notify`**: tell the user in one or two lines each (key, what, what you suggest). For `stuck`, read the worker or validator screen (`hc read <worker terminal name>` (`orch.py status` lists it)) or the PR, summarise what keeps failing, ask for guidance, then `orch.py retry <KEY> "<guidance>"`. `needs-creds-*`: see 1c. Other codes (`worker-gone`, `validator-gone`, `rebase-conflict`, `cleanup-blocked`, `pr-closed`, `engine-error`) are rare: report them and propose a fix.
 - **`finished`**: run `orch.py cost --since <started>` (`started` is in the state; `orch.py status` shows the run) and give the user the final table: tickets, PR links, total cost.
 
 On `continue`: run `orch.py status`, then start the watch. A run is bound to your terminal; a fresh session can take over with `orch.py --run <id> ...` (state is in `~/.local/state/orchestrate/runs/`; older runs started inside one repo live in that repo's `.git/orchestrate2/`).
