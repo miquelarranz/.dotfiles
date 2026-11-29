@@ -34,7 +34,7 @@ Mac (work, Jira, notes in the Obsidian vault):
 ```json
 {
   "research_dir": "~/Desktop/Vault/Research",
-  "tracker": { "skill": "tracker-jira", "site": "<company>.atlassian.net" }
+  "tracker": { "skill": "tracker-jira", "site": "<company>.atlassian.net", "project": "<project key>", "team": "<team name>" }
 }
 ```
 
@@ -43,7 +43,7 @@ Linux PC (personal, Linear, notes in a plain folder):
 ```json
 {
   "research_dir": "~/Desktop/notes",
-  "tracker": { "skill": "tracker-linear", "team": "<team key>" }
+  "tracker": { "skill": "tracker-linear", "team": "<team key>", "project": "<optional project>" }
 }
 ```
 
@@ -55,7 +55,7 @@ No tracker (tasks from a plain list, nothing synced): `"tracker": { "skill": "tr
 ### Examples
 
 - `/investigate how does X work`: writes a note under `research_dir/<Area>/`.
-- "Turn `~/Desktop/notes/Area/2026-11-30 Plan.md` into tickets": the tracker skill proposes a ticket list, waits for an OK, creates them (Linear) and returns their keys.
+- `/doc-to-tickets ~/Desktop/notes/Area/2026-11-30 Plan.md` (or a Notion page): proposes an epic plus tickets with dependencies, waits for an explicit OK, then creates them through the tracker skill (Linear or Jira) and returns their keys.
 - `/orchestrate ENG-12 ENG-13` (or `/orchestrate fix the login bug; add dark mode` with `tracker-none`): runs them as parallel worker + validator sessions and moves the tickets In Progress → In Review → Done.
 
 ## Updating another machine

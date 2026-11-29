@@ -1,37 +1,38 @@
 ---
 name: tracker-linear
-description: Linear tracker, via the Linear MCP server - fetch issues, look things up, move an issue to In Progress, In Review or Done (never backwards) assigning it to the user, and create issues from a design doc or plan. Use only when ~/.claude/machine.json names tracker-linear, when the orchestrator needs a ticket or its engine output has a `ticket` entry, or when the user asks to turn a document into Linear tickets.
+description: Linear tracker, via the Linear MCP server - fetch issues, look things up, move an issue to In Progress, In Review or Done (never backwards) assigning it to the user, and create an approved epic plus tickets. Use only when ~/.claude/machine.json names tracker-linear: when the orchestrator needs a ticket, its engine output has a `ticket` entry, or doc-to-tickets has an approved proposal to create.
 ---
 
 # Tracker: Linear
 
 Implements the tracker operations in `~/.claude/skills/orchestrate/trackers.md`.
 
-**Setup.** Tools: the Linear MCP server (`mcp__linear__*`, added with `claude mcp add --transport http --scope user linear https://mcp.linear.app/mcp`); load them with ToolSearch if they are deferred. If they are missing or need authentication, tell the user to run `/mcp` and log in to Linear, and stop. The default team is `tracker.team` in `~/.claude/machine.json` (a team key such as `ENG`); if it is not set and the workspace has several teams, ask once. Keys look like `ENG-123`; never sync `NOTICKET-*`.
+**Setup.** Tools: the Linear MCP server (`mcp__linear__*`, added with `claude mcp add --transport http --scope user linear https://mcp.linear.app/mcp`); load them with ToolSearch if they are deferred. If they are missing or need authentication, tell the user to run `/mcp` and log in to Linear, and stop. The default team is `tracker.team` in `~/.claude/machine.json` (a team key such as `MIQ`); if it is not set and the workspace has several teams, ask once. Keys look like `MIQ-123`; never sync `NOTICKET-*`.
 
-**Statuses.** Linear statuses belong to a team and have a type: `backlog`, `unstarted`, `started`, `completed`, `canceled`. List them once per team with `list_issue_statuses` and map by name first, then by type:
+Linear tools take human-readable references (an identifier like `MIQ-12`, a team key or name, `me` for the authenticated user), so there is rarely a need to look up ids first. Paginated lists return a `cursor`: pass it back while `hasNextPage` is true.
+
+**Statuses.** Linear statuses belong to a team and have a type: `backlog`, `unstarted`, `started`, `completed`, `canceled`. List them once per team with `list_issue_statuses` (`team` is required) and map by name first, then by type:
 - `none` ← any `backlog` or `unstarted` status
 - `in_progress` → "In Progress", else the first `started` status that is not a review status
-- `in_review` → "In Review", else "Code Review", else any `started` status with "review" in its name
+- `in_review` → "In Review", else "Code Review", else any `started` status with "review" in its name. **If the team has none** (Linear's default workflow has no review status), `in_review` has nowhere to go: leave the issue In Progress, record it as done (step 4 of move) and tell the user once, in one line, that adding an "In Review" status under Settings → Teams → Workflow would make it visible.
 - `done` → "Done", else the first `completed` status
 
-Order: none < in_progress < in_review < done; `canceled` counts as past `done` (never touch a canceled issue, tell the user).
-
+Order: none < in_progress < in_review < done; `canceled` and `duplicate` count as past `done` (never touch such an issue, tell the user).
 ## fetch
 
-`get_issue` per key or URL; `list_issues` when the user gave a filter (project, label, cycle, assignee). Return identifier as key, title, description (acceptance criteria are usually a checklist in it), URL, parent, labels, project, assignee, status mapped as above, and relations (blocks / blocked by) when the tool returns them; otherwise read "Blocked by ENG-12" style lines in the description.
+`get_issue` per key or URL, with `includeRelations: true` so the blocks / blocked-by links come back; `list_issues` when the user gave a filter (`team`, `project`, `label`, `cycle`, `assignee`, `state`, `query` for keyword search). Return identifier as key, title, description (acceptance criteria are usually a checklist in it), URL, parent (`parentId`), labels, project, assignee, status mapped as above, and the relations. `get_issue` does not include comments (see lookup).
 
 ## lookup
 
-`get_issue` again with `list_comments`, the parent issue, sibling sub-issues (`list_issues` by parent), the project (`get_project`) and any Linear document it links (`get_document`). Ask the user only what these cannot answer.
+`get_issue` again, plus `list_comments` (`issueId`), the parent issue, sibling sub-issues (`list_issues` with `parentId`), the project (`get_project`) and any Linear document it links (`get_document`). Ask the user only what these cannot answer.
 
 ## move
 
 Input: `{key, to, assign}`; `to` is `in_progress`, `in_review` or `done`.
 
-1. `get_issue`: current status, assignee and team.
+1. `get_issue` (`fields`: `status`, `statusType`, `assignee`, `team`): current status, assignee and team.
 2. **Never backwards.** If the issue is already at or past the target (Linear's GitHub integration may have moved it when the PR opened or merged), skip the update but still record it (step 4).
-3. **Update** with `update_issue`: set the status to the mapped one. When `assign` is true and the issue is unassigned, also set the assignee to the user (`me`; if the tool does not accept that, find the user once with `get_user`/`list_users` and reuse the id). If it is assigned to someone else, do not take it over: tell the user and carry on.
+3. **Update** with `save_issue` (`id`: the key, `state`: the mapped status name). When `assign` is true and the issue is unassigned, also pass `assignee: "me"`. If it is assigned to someone else, do not take it over: tell the user and carry on. Pass only the fields you change.
 4. **Record the result** so the engine stops asking:
    - success or already there: `python3 ~/.claude/skills/orchestrate/scripts/orch.py set-ticket <KEY> <to>`
    - could not be done: `python3 ~/.claude/skills/orchestrate/scripts/orch.py set-ticket <KEY> failed:<to>` and tell the user in one line why (the team's statuses are the useful detail).
@@ -40,7 +41,23 @@ A failed update never stops the run.
 
 ## create (from a design doc or a plan)
 
-1. Read the document. Split it into tickets that each fit one PR (or one PR per repo), with: title (`[repo] short imperative`, the repo prefix when it is clear), description (context, what to change, acceptance criteria as a checklist, out of scope), parent (an epic-like parent issue or a project when the doc is large), and dependencies.
-2. **Show the list and wait for the user's OK** before creating anything: `# | title | repo | depends on | parent`.
-3. Create them with `create_issue` in the team (parents first, so children can reference them), in the default backlog status. Set relations if the tool supports it; otherwise add "Blocked by ENG-12" lines to the description.
-4. Reply with a table of the new keys and URLs. They can go straight to `/orchestrate ENG-1 ENG-2 ...`.
+Input: an approved proposal (`doc-to-tickets` shows it and waits for the user's explicit OK to create; never create before that). Nothing is created, edited, linked or moved in Linear without that approval.
+
+`save_issue` both creates and updates: omit `id` to create. When creating, `team` is required.
+
+1. **Team and project.** Team: `tracker.team` in `~/.claude/machine.json` (a team key such as `MIQ`), else ask (list them with `list_teams`). Project: `tracker.project` if set, else none. Do not assign tickets to individuals.
+2. **Avoid duplicates.** Before creating, `list_issues` (`team`, `query` with the title's key words) for each planned ticket. If a matching issue exists, show it to the user instead of creating another.
+3. **Epic.** Linear has no epic type: create the epic as a parent issue (`save_issue` with `team`, `title`, `description`, and `project` if set). When the proposal is large enough to be a project of its own and no `tracker.project` is set, ask once whether to create a Linear project for it instead (`save_project`).
+4. **Tickets.** `save_issue` for each, with `parentId` = the epic's key, in the team's default status, parents first. Title as proposed; the description holds Summary, Details and the Acceptance criteria checklist exactly as approved, written for people to read (short sentences, one term per concept). Put long implementation notes, file lists and reproduction steps at the end in a collapsible section:
+
+   ```
+   +++ Agent notes
+
+   ...
+
+   +++
+   ```
+
+   Add the type (Backend, Frontend, ...) with `labels` only if the team already has a matching label (`list_issue_labels`).
+5. **Dependencies.** Pass `blockedBy` (an array of keys) when creating a ticket whose blockers already exist, or `blocks` on the blocker. Both are append-only, so a later update never drops existing relations.
+6. Reply with a table of the new keys and URLs. If a field (team, project, parent, relation) could not be set, say so; never drop it silently. The keys can go straight to `/orchestrate MIQ-1 MIQ-2 ...`.
