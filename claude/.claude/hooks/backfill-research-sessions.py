@@ -4,7 +4,11 @@ research-viewer, by scanning session transcripts for Write/Edit calls on Researc
 Writes <herdr-app>/data/research-viewer/sessions/<session id>.json. Never overwrites newer data."""
 import glob, json, os, sys, datetime
 home = os.path.expanduser("~")
-vault = f"{home}/Desktop/Vault/Research/"
+try:  # the research folder is per machine: research_dir in ~/.claude/machine.json
+    vault = json.load(open(f"{home}/.claude/machine.json")).get("research_dir") or ""
+except (OSError, ValueError):
+    vault = ""
+vault = os.path.expanduser(vault or f"{home}/Desktop/Vault/Research").rstrip("/") + "/"
 out = f"{os.environ.get('HERDR_APP_HOME', home + '/.config/herdr-app')}/data/research-viewer/sessions"
 os.makedirs(out, exist_ok=True)
 found = {}

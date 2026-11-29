@@ -1,0 +1,17 @@
+{
+  "key_pattern": "^[A-Z][A-Z0-9]+-\\d+$",
+  "allow": [
+    "mcp__claude_ai_Atlassian_MCP__getAccessibleAtlassianResources",
+    "mcp__claude_ai_Atlassian_MCP__atlassianUserInfo",
+    "mcp__claude_ai_Atlassian_MCP__getJiraIssue",
+    "mcp__claude_ai_Atlassian_MCP__listJiraIssueComments",
+    "mcp__claude_ai_Atlassian_MCP__searchJiraIssuesUsingJql",
+    "mcp__claude_ai_Atlassian_MCP__searchConfluence",
+    "mcp__claude_ai_Atlassian_MCP__getConfluenceContent",
+    "mcp__claude_ai_Atlassian_MCP__discover",
+    "mcp__claude_ai_Atlassian_MCP__executeRead",
+    "mcp__claude_ai_Atlassian_MCP__transitionJiraIssue",
+    "mcp__claude_ai_Atlassian_MCP__editJiraIssue"
+  ],
+  "deny": ["mcp__claude_ai_Atlassian_MCP__executeDestructive"]
+}

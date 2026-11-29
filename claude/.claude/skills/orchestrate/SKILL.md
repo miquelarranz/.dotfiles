@@ -1,6 +1,6 @@
 ---
 name: orchestrate
-description: Run a group of tasks (Jira tickets or any list) as parallel worker + validator sessions, one git worktree each. This only launches the orchestrator agent in its own tab. Only runs when the user types /orchestrate.
+description: Run a group of tasks (tracker tickets such as Linear or Jira, or any list) as parallel worker + validator sessions, one git worktree each. This only launches the orchestrator agent in its own tab. Only runs when the user types /orchestrate.
 disable-model-invocation: true
 ---
 

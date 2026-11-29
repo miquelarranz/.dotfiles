@@ -30,7 +30,15 @@ function segments(body) {
   return out;
 }
 
-const ROOT = () => `${home()}/Desktop/Vault/Research`;
+// The research folder is per machine: research_dir in ~/.claude/machine.json (loaded in init), else the default.
+let researchDir = null;
+const ROOT = () => researchDir ?? `${home()}/Desktop/Vault/Research`;
+async function loadResearchDir() {
+  try {
+    const dir = JSON.parse((await readTextFile(`${home()}/.claude/machine.json`)) ?? "{}").research_dir;
+    if (dir) researchDir = dir.replace(/^~(?=\/|$)/, home()).replace(/\/+$/, "");
+  } catch { /* no or broken machine.json: keep the default */ }
+}
 
 const sh = async (script, ...args) => {
   const r = await exec("sh", ["-c", script, "rv", ...args]);
@@ -159,10 +167,11 @@ export default class ResearchViewer extends View {
     this.editors = new Map();  // "<note path>#<n>" -> { state: EditorState, saved, live, lastOk, token } for diagrams opened for editing
     this.lastClip = undefined;  // the clipboard text last seen (ours or anyone's), so each copy is handled once
     this.flash = null;         // { key, msg }: short feedback next to a diagram's buttons
-    this.reloadAll(cx);
     cx.timer.every(1000, (cx) => this.follow(cx));
     cx.timer.every(300, (cx) => this.watchClipboard(cx));
     cx.spawn(async (cx) => {
+      await loadResearchDir();
+      await this.reloadAll(cx);
       for (;;) {
         try { await watchFolder(ROOT()); } catch { await new Promise((r) => cx.timer.after?.(5000, r)); }
         await this.reloadAll(cx);
