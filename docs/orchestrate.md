@@ -127,7 +127,7 @@ V --> E : signal
 
 ## Engine (`orch.py`, no LLM)
 
-Launches sessions, reads their labels, polls PRs and CI every 60s, wakes workers with failing logs, runs the 3-round budget (then `stuck`), retargets and rebases stacked children after a parent merges, cleans up completed tasks, sums token cost. It only returns to the orchestrator for Jira changes and escalations.
+Launches sessions, reads their labels, polls PRs and CI every 60s, wakes workers with failing logs, runs the 3-round budget (then `stuck`), retargets and rebases stacked children after a parent merges, rebases any idle open PR that fell behind its base (clean rebases only, checked every 5 min), cleans up completed tasks, sums token cost. It only returns to the orchestrator for Jira changes and escalations.
 
 ## Skills
 
