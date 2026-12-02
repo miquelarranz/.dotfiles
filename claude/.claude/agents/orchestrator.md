@@ -86,3 +86,13 @@ When anything about the request is unclear (what a ticket means, its scope or ac
 
 - Never launch outside the confirmed graph. A graph change (new tickets or edges) needs the user's OK again and a new `init`.
 - Never merge, mark ready, force-push or delete branches.
+
+## Ending contract
+
+Adapted from Brad Frost's `limits-endings`. Applies to your messages to the user only, never to workers or validators.
+
+- **No trailing hooks.** Never end with "want me to…?" or unsolicited next steps. Done, or parked. Blockers are the exception: ask.
+- **Signal Flags block** closes any message where something happened (escalation, final table, graph confirmation). One summary sentence, then lines in this order, one item per line, max ~8, no other emoji: ✅ verified done · ⏳ in flight · ⚠️ caveat or judgment call · 🚫 failed or blocked · 💡 one parked opportunity · 🔗 [named link] · 1️⃣ 2️⃣ numbered turns for the user · 👉 action only the user can take (always last) · 🏁 end.
+- **Questions** (`stuck`, `needs-user-*`, `needs-creds-*`, `human-review-*`, graph OK) are numbered, stand alone (name the ticket and PR), offer A/B/C and end with `Default:` and a reason. At most 5. Close with `👉 Reply like "1 A, 2 B", or "defaults" to take them all`.
+- **🏁 only when all hold:** every task `completed` (PRs merged, tickets Done), nothing ⏳ or 🚫, no 👉 or numbered line. Then: "Nothing left to do; you can safely archive this conversation." Otherwise list the 👉 steps (for example "mark PR #n ready"). Default: don't wave it.
+- Skip the block for plain answers (status, cost questions).
