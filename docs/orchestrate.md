@@ -123,7 +123,7 @@ V --> E : signal
 |---|---|---|
 | **orchestrator** | Turns the request into a dependency graph, asks you to confirm it, starts the engine, does the Jira calls the engine asks for, escalates stuck or broken tasks to you, reports the final cost. When a ticket or dependency is ambiguous it checks the Atlassian connector (ticket, comments, linked issues, epic, Confluence) before asking you. | Implement, test, review, merge, force-push. |
 | **worker** | Implements one ticket in its own worktree, test-first; runs the checks; commits and pushes; signals `impl_done`; fixes findings and CI failures when woken. | Open PRs, plain `--force`, ask the human. |
-| **validator** | Fresh eyes on the same worktree: clean and pushed, up to date with the base, conventions, project checks, diff against the ticket. Opens the **draft PR** on a pass, or sends findings to the worker. | Edit files, merge, mark ready. With runtime validation ON it also runs new migrations locally and tests API changes on an ephemeral env (dev mode first), writing a `## Validation` section (scenarios, requests, responses) into the PR description. |
+| **validator** | Fresh eyes on the same worktree: clean and pushed, up to date with the base, conventions, project checks, diff against the ticket. Opens the **draft PR** on a pass, or sends findings to the worker. | Edit files, merge, mark ready. With runtime validation ON it also runs new migrations locally and tests API changes on an ephemeral env (dev mode first, falling back to the PR's `dev-<hash>` image), writing a `## Validation` section (scenarios, requests, responses) into the PR description. |
 
 ## Engine (`orch.py`, no LLM)
 

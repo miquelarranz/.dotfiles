@@ -55,7 +55,7 @@ Link the relevant part of the source.>
 - [ ] Happy path and failure paths covered (errors, invalid input, edge cases): <the concrete ones for this ticket>
 - [ ] (If flagged) Tested with the feature flag off and on
 - [ ] (If it has a migration) Migration run locally, no issues
-- [ ] (Backend only, if this machine has the `engineering:ephemeral-envs` skill) Tested on an ephemeral env (`tf env deploy`/`tf env dev`): <the concrete scenario to verify>
+- [ ] (Backend only, if this machine has the `engineering:ephemeral-envs` skill) Tested on an ephemeral env (`tf env dev`, or `tf env deploy` with the PR's `dev-<hash>` image): <the concrete scenario to verify>
 ```
 
 ### Open questions / assumptions
