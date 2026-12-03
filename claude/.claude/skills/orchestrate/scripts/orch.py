@@ -491,8 +491,11 @@ def parent_state(st, t):
 
 def retarget(st, t, out):
     """Parent merged: point the child's PR at the base and rebase it onto it."""
-    parent = st["tasks"].get(t["parents"][0]) if t["parents"] else None
-    if not t.get("stacked_on") or t.get("retargeted") or not parent or parent["status"] not in ("merged", "completed"):
+    if not t.get("stacked_on") or t.get("retargeted"):
+        return
+    # the parent it is stacked on is the one whose branch it was forked from (not necessarily the first parent)
+    parent = next((st["tasks"][k] for k in t["parents"] if k in st["tasks"] and st["tasks"][k].get("branch") == t["stacked_on"]), None)
+    if not parent or parent["status"] not in ("merged", "completed"):
         return
     repo, wt, base = trepo(st, t), wt_path(st, t), base_of(st, t)
     for n in t.get("prs", []):
@@ -507,6 +510,48 @@ def retarget(st, t, out):
         return
     sh(["git", "push", "--force-with-lease", "origin", t["branch"]], cwd=wt)
     t["retargeted"] = True
+
+
+CATCHUP_EVERY = 300        # seconds between looks at whether a PR branch fell behind its base
+
+
+def catch_up(st, t, out, pr):
+    """The PR's base moved (another PR merged): rebase the branch onto it and push, so the PR stays mergeable.
+    Only for an idle task (pr_open / in_review) that is not waiting on a parent, with a clean worktree and nothing
+    unpushed. A clean rebase is pushed with --force-with-lease pinned to the sha we fetched; a conflict is never
+    pushed: the user is told once per base commit."""
+    if t.get("stacked_on") and not t.get("retargeted"):
+        return                              # still stacked on an unmerged parent: its branch may be rebased under us
+    now = time.time()
+    if now - t.get("catchup_at", 0) < CATCHUP_EVERY:
+        return
+    t["catchup_at"] = now
+    wt, base, br = wt_path(st, t), pr.get("baseRefName") or base_of(st, t), t["branch"]
+    if not os.path.isdir(wt):
+        return
+    sh(["git", "fetch", "origin", base, br], cwd=wt)
+    base_sha = sh(["git", "rev-parse", f"origin/{base}"], cwd=wt).stdout.strip()
+    remote = sh(["git", "rev-parse", f"origin/{br}"], cwd=wt).stdout.strip()
+    if not base_sha or not remote or t.get("catchup_base") == base_sha:
+        return
+    if sh(["git", "merge-base", "--is-ancestor", f"origin/{base}", "HEAD"], cwd=wt).returncode == 0:
+        t["catchup_base"] = base_sha
+        return                              # not behind
+    if sh(["git", "status", "--porcelain"], cwd=wt).stdout.strip() or \
+            sh(["git", "rev-parse", "HEAD"], cwd=wt).stdout.strip() != remote:
+        return                              # someone has local or unpushed work here: leave it, look again later
+    t["catchup_base"] = base_sha
+    r = sh(["git", "rebase", f"origin/{base}"], cwd=wt)
+    if r.returncode:
+        sh(["git", "rebase", "--abort"], cwd=wt)
+        notify(out, t, f"behind-conflict-{base_sha[:7]}",
+               f"{t['key']} fell behind {base} and rebasing conflicts. The branch was not changed. "
+               f"Resolve it or `retry` with guidance.")
+        return
+    push = sh(["git", "push", f"--force-with-lease={br}:{remote}", "origin", br], cwd=wt)
+    if push.returncode:
+        notify(out, t, f"behind-push-failed-{base_sha[:7]}", f"{t['key']} was rebased onto {base} but the push failed: "
+               f"{push.stderr.strip()[-200:]}")
 
 
 REVIEW_ROUNDS = 2          # review rounds handled automatically per PR; more comments than that go to the user
@@ -615,6 +660,7 @@ def pr_phase(st, t, out):
         want_ticket(st, out, t, "in_review")
     if t["status"] in ("pr_open", "in_review"):
         retarget(st, t, out)
+        catch_up(st, t, out, open_[0])
     for p in open_:
         if ci_state(p, st.get("ignore_checks", [])) == "failed" and p["headRefOid"] != t.get("ci_handled") and t["status"] in ("pr_open", "in_review"):
             t["ci_handled"] = p["headRefOid"]
