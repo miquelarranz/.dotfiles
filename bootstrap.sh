@@ -103,5 +103,6 @@ if [ "$(basename "${SHELL:-}")" != "zsh" ]; then
   echo "NOTE: your login shell is ${SHELL:-unknown}. Switch with:  chsh -s \"$(command -v zsh)\"  then log out and back in."
 fi
 
-echo "Done. Open a new shell. Select the Herdr layout once with:"
+echo "Done. Open a new shell. Later, after a git pull, run ./herdr/update-herdr.sh to bring Herdr up to date."
+echo "Select the Herdr layout once with:"
 echo "  herdr-app do layout.switch '{\"name\":\"my-layout\"}'"
