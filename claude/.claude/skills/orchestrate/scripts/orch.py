@@ -29,7 +29,7 @@ Commands (run from the orchestrator's terminal; the run is bound to it. Add --ru
                                                 test credentials (never printed; `run` injects them as env vars)
   lock NAME [--release] [--wait MIN]            one validator at a time per ephemeral env + service
   start "<request>"                             launch the orchestrator agent in a new tab (used by the skill)
-  signal impl_done|blocked|pr_open|reject       how worker/validator sessions report (labels + messages)
+  signal impl_done|blocked|pr_open|reject       how worker/validator sessions report (labels; the engine delivers reject findings)
 
 Env: ORCH_DRY=1 prints launches instead of running them.
 """
@@ -50,6 +50,8 @@ import hc_tab  # noqa: E402
 
 DRY = bool(os.environ.get("ORCH_DRY"))
 MAX_ROUNDS = 3
+STALL = 20 * 60  # seconds a worker/validator task can sit without any change before the orchestrator is woken to look
+SETTLE = 180  # seconds a pushed fix must stay unchanged before the engine treats a silent worker as done
 PROJECTS = pathlib.Path.home() / ".claude" / "projects"
 TICKET_ORDER = {"none": 0, "in_progress": 1, "in_review": 2, "done": 3}
 LIVE = ("implementing", "validating")
@@ -274,15 +276,15 @@ def hc_labels(name):
 
 def hc_label(name, **kv):
     if DRY:
-        return
-    sh(["hc", "label", name] + [f"{k}={v}" for k, v in kv.items()])
+        return True
+    return sh(["hc", "label", name] + [f"{k}={v}" for k, v in kv.items()]).returncode == 0
 
 
 def hc_send(name, text):
     if DRY:
         print(f"DRY hc send {name}: {text[:100]!r}")
         return
-    sh(["hc", "send", name, text])
+    return sh(["hc", "send", name, text]).returncode == 0
 
 
 def hc_start(st, name, cwd, argv, tab_label, beside=None):
@@ -391,17 +393,49 @@ def launch_worker(st, t, base, stacked):
     t["base"] = base
 
 
-def launch_validator(st, t):
+def remote_head(st, t):
+    """The pushed head of the task's branch ('' if unknown). The truth about what a worker handed over."""
+    if DRY:
+        return ""
+    r = sh(["git", "ls-remote", "origin", f"refs/heads/{t['branch']}"], cwd=wt_path(st, t))
+    return r.stdout.split()[0] if r.returncode == 0 and r.stdout.strip() else ""
+
+
+def push_settled(st, t):
+    """True when the worker pushed something new since its last hand-off and has not pushed again for SETTLE
+    seconds. Backs up the `impl_done` label, which a worker can forget or a late reject can overwrite."""
+    h = remote_head(st, t)
+    if not h or h == t.get("handed_sha"):
+        t.pop("head_seen", None)
+        return False
+    seen = t.get("head_seen")
+    if not seen or seen[0] != h:
+        t["head_seen"] = [h, time.time()]
+        return False
+    return time.time() - seen[1] >= SETTLE
+
+
+def findings_file(worker):
+    return STATE_ROOT / "findings" / f"{worker}.txt"
+
+
+def launch_validator(st, t, out=None, extra=""):
     key = t["key"]
     name = t.get("validator_name") or tname(t, "validator")
     t["validator_name"] = name
     worker = wname(t)
+    t["handed_sha"] = remote_head(st, t) or t.get("handed_sha")
+    t.pop("head_seen", None)
+    if t.get("stacked_on") and not t.get("retargeted"):  # parent merged meanwhile: retarget and rebase before validating
+        retarget(st, t, out if out is not None else {"notify": []})
+        if t.get("retargeted"):
+            t["base"] = base_of(st, t)
     if name in hc_live():  # validators stay alive until the task completes: wake it for the next round
         hc_label(name, state="working", round=t["round"])
         existing = f" The PR already exists ({t['prs']}): do not open another." if t.get("prs") else ""
         hc_send(name, f"[orchestrator] The worker pushed a new commit for {key} (round {t['round']}/{MAX_ROUNDS}). "
                       f"Re-validate from scratch: re-run every check and scenario, do not rely on earlier results, "
-                      f"and confirm each finding you raised before is fixed.{existing} "
+                      f"and confirm each finding you raised before is fixed.{existing}{extra} "
                       f"Runtime validation is {'ON' if ephemeral_on(st) else 'OFF'}. Give your verdict the usual way.")
         return
     argv = ["claude", "--permission-mode", "auto", "--add-dir", trepo(st, t),
@@ -413,7 +447,7 @@ def launch_validator(st, t):
     existing = f" A PR already exists ({t['prs']}): do not open another, just report." if t.get("prs") else ""
     hc_send(name, f"{ticket_block(t)}\n\nBranch: {t['branch']}  Base: origin/{t['base']}\n"
                   f"Worker terminal: {worker}   Your terminal: {name}   Round: {t['round']}/{MAX_ROUNDS}.{existing}\n"
-                  f"Ephemeral-env validation of backend changes: {'ON' if ephemeral_on(st) else 'OFF (skip that stage, list manual steps in the PR comment instead)'}.\nStart now.")
+                  f"{extra.strip()}\nEphemeral-env validation of backend changes: {'ON' if ephemeral_on(st) else 'OFF (skip that stage, list manual steps in the PR comment instead)'}.\nStart now.")
 
 
 SIGNAL = "python3 ~/.claude/skills/orchestrate/scripts/orch.py signal impl_done"
@@ -433,8 +467,11 @@ def wake_worker(st, t, text):
         hc_start(st, name, wt, argv, tab_label(t))
         text = (f"{ticket_block(t)}\n\nThis is a continuation: branch {t['branch']} already exists in this worktree "
                 f"(base origin/{t.get('base', base_of(st, t))}). Do NOT reset or rename it. Your terminal name: {name}.\n\n{text}")
+    t["handed_sha"] = remote_head(st, t) or t.get("handed_sha")  # what the worker starts from; a new push means a fix
+    t.pop("head_seen", None)
     hc_label(name, role="worker", task=t["key"], state="fixing", round=t["round"])
-    hc_send(name, text)
+    if not hc_send(name, text):
+        raise RuntimeError(f"could not send to worker {name}")
 
 
 # ---------------------------------------------------------------- engine
@@ -695,9 +732,12 @@ def tick(st):
             elif s == "implementing":
                 w = wname(t)
                 wl = hc_labels(w)
+                if wl.get("state") not in ("impl_done", "blocked", "needs_user", "review_handled") and push_settled(st, t):
+                    hc_label(w, state="impl_done")  # worker pushed and went quiet without signalling (or the label was overwritten)
+                    wl["state"] = "impl_done"
                 if wl.get("state") == "impl_done":
                     t["status"] = "validating"
-                    launch_validator(st, t)
+                    launch_validator(st, t, out)
                 elif wl.get("state") == "review_handled":  # answered the review without changing code: back to waiting
                     t["status"] = "in_review"
                     hc_label(w, state="idle")
@@ -708,7 +748,10 @@ def tick(st):
                            f"`hc send {w} \"[orchestrator] <answer>\"`.")
                 elif w not in live and not DRY:
                     notify(out, t, "worker-gone", f"The worker terminal for {key} is gone without finishing.")
+                elif wl.get("state") == "blocked":
+                    notify(out, t, f"blocked-{t['round']}", f"The worker of {key} reported it is blocked: read why with `hc read {w}`.")
                 want_ticket(st, out, t, "in_progress")
+                watch_stall(st, t, out)
             elif s == "validating":
                 v = vname(t)
                 labels = hc_labels(v)
@@ -728,14 +771,11 @@ def tick(st):
                 elif state == "pr_open":
                     t["status"] = "pr_open"
                 elif state == "rejected":
-                    t["round"] += 1
-                    if t["round"] >= MAX_ROUNDS:
-                        stuck(out, t, "Validation keeps failing")
-                    else:
-                        t["status"] = "implementing"
+                    handle_reject(st, t, out, labels)
                 elif v not in live and not DRY:
                     notify(out, t, "validator-gone", f"The validator terminal for {key} is gone without a verdict.")
                 want_ticket(st, out, t, "in_progress")
+                watch_stall(st, t, out)
             elif s in ("pr_open", "in_review"):
                 pr_phase(st, t, out)
             elif s == "merged":
@@ -749,6 +789,47 @@ def tick(st):
     if all(t["status"] == "completed" for t in tasks.values()):
         out["finished"] = True
     return out
+
+
+def watch_stall(st, t, out):
+    """A task that is implementing or validating but whose labels, status and pushed head have not changed for
+    STALL seconds is probably stuck (idle agent, unanswered prompt, lost signal). Wake the orchestrator to look
+    and fix it itself, repeating every STALL seconds. Tasks waiting on the user are skipped: the user was asked."""
+    w, v = wname(t), vname(t)
+    wstate, vstate = hc_labels(w).get("state"), hc_labels(v).get("state")
+    if DRY or wstate in ("needs_user", "blocked") or vstate in ("needs_user", "needs_creds"):
+        return
+    fp = [t["status"], wstate, vstate, remote_head(st, t)]
+    if t.get("fp") != fp:
+        t["fp"], t["fp_at"] = fp, time.time()
+        return
+    n = int((time.time() - t["fp_at"]) // STALL)
+    if n >= 1:
+        who = w if t["status"] == "implementing" else v
+        notify(out, t, f"stalled-{t['status']}-{t['round']}-{n}",
+               f"{t['key']} has shown no progress for {n * STALL // 60} min ({t['status']}, round {t['round']}, "
+               f"worker state {wstate}, validator state {vstate}). Look before asking the user: `hc read {who}`.")
+
+
+def handle_reject(st, t, out, labels):
+    """The validator sent findings. The engine, not the validator, delivers them and flips the worker to `fixing`,
+    so a late reject can never overwrite a newer `impl_done`. A reject for a commit the worker has already replaced
+    is stale: send the validator back to the new head instead."""
+    reviewed, head, w = labels.get("sha", ""), remote_head(st, t), wname(t)
+    if reviewed and head and head != reviewed:
+        launch_validator(st, t, out, extra=f" Your last findings were not sent: the worker pushed {head[:8]} after the "
+                         f"commit you reviewed ({reviewed[:8]}). Review the new head instead.")
+        return
+    f = findings_file(w)
+    findings = f.read_text() if f.exists() else "(the validator's findings were lost: read its pane with `hc read`)"
+    t["last_findings"] = findings
+    t["round"] += 1
+    if t["round"] >= MAX_ROUNDS:
+        stuck(out, t, "Validation keeps failing")
+        return
+    wake_worker(st, t, f"[validator] {findings}")
+    t["handed_sha"] = reviewed or head or t.get("handed_sha")
+    t["status"] = "implementing"
 
 
 ENV_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{2,40}$")
@@ -1050,7 +1131,8 @@ def cmd_retry(a):
     st = load()
     t = find_task(st, a.key)
     t["round"], t["status"], t["notified"] = 0, "implementing", []
-    wake_worker(st, t, f"[orchestrator] The user says: {a.message}")
+    last = f"\nThe validator's last findings were:\n{t['last_findings']}" if t.get("last_findings") else ""
+    wake_worker(st, t, f"[orchestrator] The user says: {a.message}{last}")
     save(st)
 
 
@@ -1063,12 +1145,13 @@ def self_term():
 
 def cmd_signal(a):
     me = self_term()
+    ok = True
     if a.what == "impl_done":
-        hc_label(me, state="impl_done")
+        ok = hc_label(me, state="impl_done")
     elif a.what == "blocked":
         hc_label(me, state="blocked")
     elif a.what == "pr_open":
-        hc_label(me, state="pr_open", **({"pr": a.pr} if a.pr else {}))
+        ok = hc_label(me, state="pr_open", **({"pr": a.pr} if a.pr else {}))
     elif a.what == "review_handled":
         hc_label(me, state="review_handled")
     elif a.what == "env_ready":
@@ -1082,9 +1165,14 @@ def cmd_signal(a):
     elif a.what == "reject":
         if not (a.worker and a.findings):
             sys.exit("reject needs --worker and --findings")
-        hc_label(a.worker, state="fixing")  # before the message, so the engine never relaunches the validator early
-        hc_send(a.worker, f"[validator] {a.findings}")
-        hc_label(me, state="rejected")
+        # Findings go to a file; the engine delivers them and moves the worker to `fixing` (see handle_reject).
+        f = findings_file(a.worker)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(a.findings)
+        head = sh(["git", "rev-parse", "HEAD"]).stdout.strip()  # the commit this verdict is about
+        ok = hc_label(me, state="rejected", sha=head)
+    if not ok:
+        sys.exit(f"signal {a.what} FAILED: the label was not set. Run it again.")
     print(f"signalled {a.what}")
 
 

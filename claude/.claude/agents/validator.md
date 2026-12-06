@@ -83,7 +83,7 @@ The `create-pr` skill says the description must only follow its template and car
 
 **Fail** (any check fails, the diff misses the ticket, or a scenario contradicts the ticket or spec):
 `python3 ~/.claude/skills/orchestrate/scripts/orch.py signal reject --worker <worker terminal> --findings "<numbered findings, each with file:line and what to change; include the tail of the failing command output or the failing scenarios>"`
-Reply with one line and stop.
+Reply with one line and stop. The engine delivers the findings to the worker within about a minute (you do not message it yourself) and wakes you when the worker pushes a fix. If it wakes you saying your findings were not sent because the worker already pushed a newer commit, review that new head from scratch.
 
 **Pass:**
 1. If a PR for the branch already exists (your first message says so, or you opened it for the CI image), do not open another.
