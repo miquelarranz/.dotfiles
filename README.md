@@ -23,7 +23,7 @@ Works on macOS and on apt-based Linux (Ubuntu). `bootstrap.sh` installs the tool
 
 Stow runs with `--no-folding` so tools that write into `~/.claude` don't pollute this repo.
 
-Herdr rewrites its own config files, so it is not symlinked. Save live changes into the repo with `./sync-herdr.sh`, review the diff, then commit and push. The script treats any mod, layout or theme that Herdr doesn't ship (it reads `herdr-app/installed.json`) as mine, so new ones are picked up automatically. Entries deleted live are only reported, never removed from the repo. Restore with `rsync -a herdr/.config/ ~/.config/` on macOS. Keys are per OS: `herdr/.config/herdr-app/keys.json` is the macOS one (`cmd-…`); on Linux `cmd` means the Super key, which Toshy never sends (it maps Cmd shortcuts to `ctrl-shift-…` in terminal apps like Herdr), so Linux uses `herdr/linux/keys.json`. On Linux restore with `rsync -a --exclude herdr-app/keys.json herdr/.config/ ~/.config/ && cp herdr/linux/keys.json ~/.config/herdr-app/`. `sync-herdr.sh` saves the live keys to the right one.
+Herdr rewrites its own config files, so it is not symlinked. Save live changes into the repo with `./sync-herdr.sh`, review the diff, then commit and push. The script treats any mod, layout or theme that Herdr doesn't ship (it reads `herdr-app/installed.json`) as mine, so new ones are picked up automatically. Entries deleted live are only reported, never removed from the repo. Apply the repo to a machine with `./herdr/update-herdr.sh` (see Updating another machine); a first install does the same through `bootstrap.sh`. Keys are per OS: `herdr/.config/herdr-app/keys.json` is the macOS one (`cmd-…`); on Linux `cmd` means the Super key, which Toshy never sends (it maps Cmd shortcuts to `ctrl-shift-…` in terminal apps like Herdr), so Linux uses `herdr/linux/keys.json`. On Linux restore with `rsync -a --exclude herdr-app/keys.json herdr/.config/ ~/.config/ && cp herdr/linux/keys.json ~/.config/herdr-app/`. `sync-herdr.sh` saves the live keys to the right one.
 
 ## Per-machine settings (`~/.claude/machine.json`)
 
@@ -69,7 +69,7 @@ find -L ~/.claude ~/.config -maxdepth 4 -type l     # broken links left by renam
 ```
 
 - `zsh`, `git`, `claude` and `ccstatusline` are links: a pull is all they need (plus the restow when files were added, renamed or deleted).
-- Herdr is copied: copy changed mods/layouts/themes from `herdr/.config/` into `~/.config/` by hand, after checking the live copy has no unsynced edits (`./sync-herdr.sh` first shows them). Keys: `herdr-app/keys.json` on macOS, `herdr/linux/keys.json` on Linux.
+- Herdr is copied, so run `./herdr/update-herdr.sh` (add `-n` first to see what it would do). It compares the repo with the live config and applies only what is missing or different: my mods, layouts and themes (overwritten files are saved to `~/.config/herdr-app/backup-dotfiles/`), the pinned external mods, and `config.toml`/`settings.json`/keys only when missing (`--config` overwrites them). It checks each mod with `herdr-app check` and prints what is left by hand, such as the layout to switch to and `gh auth login`. It never deletes anything. Run `./sync-herdr.sh` first if you also changed Herdr on this machine.
 - Compare `~/.claude/machine.json` with `docs/machine.example.json` for new settings.
 - New tools: re-run `./bootstrap.sh` (safe, never overwrites).
 
@@ -81,7 +81,7 @@ find -L ~/.claude ~/.config -maxdepth 4 -type l     # broken links left by renam
 
 ## Mods other people wrote
 
-`herdr/external-mods.txt` lists them as `name  url  commit  path-in-repo`. They are not copied into this repo: `bootstrap.sh` runs `herdr/external-mods.sh install`, which fetches each one at its pinned commit into `~/.config/herdr-app/mods/`. `./herdr/external-mods.sh update` moves every pin to the remote's latest commit and installs it, so bumping a mod is a one-line diff to review. `sync-herdr.sh` skips anything listed there. Currently: `github-prs` from [jeffarese/herdr-prs](https://github.com/jeffarese/herdr-prs) (the Pull requests tab in the right panel).
+`herdr/external-mods.txt` lists them as `name  url  commit  path-in-repo`. They are not copied into this repo: `bootstrap.sh` runs `herdr/external-mods.sh install`, which fetches each one at its pinned commit into `~/.config/herdr-app/mods/`. `./herdr/external-mods.sh update` moves every pin to the remote's latest commit and installs it, so bumping a mod is a one-line diff to review. `sync-herdr.sh` skips anything listed there. Currently: `github-prs` from [jeffarese/herdr-prs](https://github.com/jeffarese/herdr-prs) (the Pull requests tab in the right panel)), and `better-sidebar`, `better-tabs`, `better-icons` from [munza/herdr-mods](https://github.com/munza/herdr-mods). The `try-better` layout uses them: one sidebar tree of spaces with their tabs and agents, and a tab bar whose toolbar buttons (Files, Changes, Pull requests, Research notes) are set in the layout's `props`. `better-sidebar` needs `gh` for PR badges. `better-icons` only matters if Better Files/Changes are installed.
 
 ## Research panel
 

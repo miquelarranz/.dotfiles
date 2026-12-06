@@ -3,3 +3,6 @@
 #   ./herdr/external-mods.sh update    move every pin to the remote's latest commit, then install
 # Format: <mod folder name>  <git url>  <commit sha>  <path of the mod folder inside that repo>
 github-prs  https://github.com/jeffarese/herdr-prs  e6c7959bc1dbd4b7e77631e9f5b9d2e535924480  mods/github-prs
+better-icons  https://github.com/munza/herdr-mods  35425e69d48523e8d90cfb7611524b0af8827e24  better-icons/mods/better-icons
+better-tabs  https://github.com/munza/herdr-mods  35425e69d48523e8d90cfb7611524b0af8827e24  better-tabs/mods/better-tabs
+better-sidebar  https://github.com/munza/herdr-mods  35425e69d48523e8d90cfb7611524b0af8827e24  better-sidebar/mods/better-sidebar
