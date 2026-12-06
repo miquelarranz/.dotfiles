@@ -51,6 +51,7 @@ import hc_tab  # noqa: E402
 DRY = bool(os.environ.get("ORCH_DRY"))
 MAX_ROUNDS = 3
 STALL = 20 * 60  # seconds a worker/validator task can sit without any change before the orchestrator is woken to look
+IDLE = 180  # seconds a worker must sit idle (turn finished, nothing new pushed) before it is nudged to signal
 SETTLE = 180  # seconds a pushed fix must stay unchanged before the engine treats a silent worker as done
 PROJECTS = pathlib.Path.home() / ".claude" / "projects"
 TICKET_ORDER = {"none": 0, "in_progress": 1, "in_review": 2, "done": 3}
@@ -386,6 +387,7 @@ def launch_worker(st, t, base, stacked):
             "--agent", "worker",
             "--allowedTools", WORKER_ALLOW, "--disallowedTools", WORKER_DENY]
     hc_start(st, name, repo, argv, tab_label(t))
+    t["woken_at"], t["nudged"] = time.time(), False
     hc_label(name, role="worker", task=key, state="working", round=t["round"])
     hc_send(name, f"{ticket_block(t)}\n\nBranch (rename your worktree branch to this): {t['branch']}\n"
                   f"Base: origin/{base}{' (a parent task branch: stacked)' if stacked else ''}\n"
@@ -413,6 +415,16 @@ def push_settled(st, t):
         t["head_seen"] = [h, time.time()]
         return False
     return time.time() - seen[1] >= SETTLE
+
+
+def worker_idle(name, since):
+    """True if the agent's turn ended (`done`) at least IDLE seconds ago and it was last woken longer ago than that."""
+    d = hc_get(name) or {}
+    ms = d.get("status_ms")
+    if DRY or (d.get("status") or {}).get("state") != "done" or not ms:
+        return False
+    now = time.time()
+    return now - ms / 1000 >= IDLE and now - (since or 0) >= IDLE
 
 
 def findings_file(worker):
@@ -469,6 +481,7 @@ def wake_worker(st, t, text):
                 f"(base origin/{t.get('base', base_of(st, t))}). Do NOT reset or rename it. Your terminal name: {name}.\n\n{text}")
     t["handed_sha"] = remote_head(st, t) or t.get("handed_sha")  # what the worker starts from; a new push means a fix
     t.pop("head_seen", None)
+    t["woken_at"], t["nudged"] = time.time(), False
     hc_label(name, role="worker", task=t["key"], state="fixing", round=t["round"])
     if not hc_send(name, text):
         raise RuntimeError(f"could not send to worker {name}")
@@ -735,9 +748,23 @@ def tick(st):
                 if wl.get("state") not in ("impl_done", "blocked", "needs_user", "review_handled") and push_settled(st, t):
                     hc_label(w, state="impl_done")  # worker pushed and went quiet without signalling (or the label was overwritten)
                     wl["state"] = "impl_done"
+                extra = ""
+                if wl.get("state") not in ("impl_done", "blocked", "needs_user", "review_handled") and worker_idle(w, t.get("woken_at")):
+                    # The worker ended its turn without signalling and pushed nothing new (a disputed finding, or it forgot).
+                    if not t.get("nudged"):
+                        t["nudged"] = True
+                        hc_send(w, f"[orchestrator] You finished without signalling. If your fix is pushed, run: {SIGNAL}. "
+                                   f"If you disagree with a finding, say why in your reply and still run it. "
+                                   f"If you cannot proceed, run: python3 ~/.claude/skills/orchestrate/scripts/orch.py signal blocked")
+                        t["woken_at"] = time.time()
+                    else:  # nudged and idle again: hand over, the validator judges what the worker argued
+                        hc_label(w, state="impl_done")
+                        wl["state"] = "impl_done"
+                        extra = (f" The worker made no new commit after your findings: it may disagree with some of them. "
+                                 f"Read its reply with `hc read {w}` and judge it on the merits.")
                 if wl.get("state") == "impl_done":
                     t["status"] = "validating"
-                    launch_validator(st, t, out)
+                    launch_validator(st, t, out, extra=extra)
                 elif wl.get("state") == "review_handled":  # answered the review without changing code: back to waiting
                     t["status"] = "in_review"
                     hc_label(w, state="idle")
@@ -1090,6 +1117,26 @@ def find_task(st, ref):
 
 
 def cmd_tick(a, loop=False):
+    if loop:  # one watch per run: two would process the same events twice
+        pidf = pathlib.Path(state_file()).parent / "watch.pid"
+        try:
+            other = int(pidf.read_text())
+            if other != os.getpid():
+                os.kill(other, 0)
+                print(json.dumps({"ticket": [], "notify": [], "finished": False, "note": "another watch is already running"}))
+                return
+        except (OSError, ValueError):
+            pass
+        pidf.write_text(str(os.getpid()))
+        try:
+            return _tick_loop(a, True)
+        finally:
+            if pidf.exists() and pidf.read_text() == str(os.getpid()):
+                pidf.unlink()
+    return _tick_loop(a, False)
+
+
+def _tick_loop(a, loop):
     while True:
         st = load()
         out = tick(st)
