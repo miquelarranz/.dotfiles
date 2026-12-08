@@ -1,6 +1,6 @@
 ---
 name: doc-to-tickets
-description: Turn a source (Notion page or section, Confluence page, local file, pasted text) into a PROPOSAL for an epic plus tickets, with dependencies and blockers, in the ticket tracker this machine uses. Never creates anything in the tracker without explicit approval. Use when the user runs /doc-to-tickets or asks to break a doc into an epic and tickets.
+description: Turn a source (Notion page or section, Confluence page, local file, pasted text) into a PROPOSAL for a project plus tickets, with dependencies and blockers, in the ticket tracker this machine uses. Never creates anything in the tracker without explicit approval. Use when the user runs /doc-to-tickets or asks to break a doc into a project and tickets.
 ---
 
 # Doc to tickets
@@ -11,7 +11,7 @@ Output: a **proposal only**. Nothing is created in the tracker until the user ex
 
 ## Defaults
 
-- Tracker: `tracker.skill` in `~/.claude/machine.json` (`tracker-jira`, `tracker-linear` or `tracker-none`; no file means `tracker-none`). Its **create** section says how tickets, epic/parent, team, project and dependencies are made on that tracker. Team and project come from `tracker.team` / `tracker.project` in the same file; never hard-code them.
+- Tracker: `tracker.skill` in `~/.claude/machine.json` (`tracker-jira`, `tracker-linear` or `tracker-none`; no file means `tracker-none`). Its **create** section says how tickets, project, team, project and dependencies are made on that tracker. Team and project come from `tracker.team` / `tracker.project` in the same file; never hard-code them.
 - Source tools: whatever reads the source on this machine (Notion MCP `notion-fetch`, Confluence through the tracker skill's lookup, or a file). Load deferred tools with ToolSearch.
 - `tracker-none` (or a tracker whose **create** is unavailable): stop after the proposal; the user files the tickets by hand.
 
@@ -22,12 +22,12 @@ Output: a **proposal only**. Nothing is created in the tracker until the user ex
 3. **Slice into tickets.** Each ticket is a shippable, reviewable unit (roughly one PR). Prefer vertical slices over "all backend, then all frontend". Split when a unit has a different owner area, a different risk, or can ship behind a flag independently. Don't pad: few well-scoped tickets beat many tiny ones. Mark each ticket as **Backend**, **Frontend**, **Infra/Config** or **Docs/Other**.
 4. **Map dependencies.** For each ticket, list `blocked by` / `blocks` with the proposal's local IDs (T1, T2…), and say why in a few words. Flag what can run in parallel and the critical path. Call out external blockers (other teams, design, pending decisions).
 5. **Present the proposal** (format below) in the terminal. Include open questions and assumptions you made. Then stop and ask: "Approve, or what should change?" Iterate on feedback until the user approves.
-6. **Only after explicit approval to create**: follow the tracker skill's **create** (epic or parent first, then the tickets under it, then the dependency links). Report the keys and URLs. If a field (team, parent) can't be set, say so rather than silently dropping it.
+6. **Only after explicit approval to create**: follow the tracker skill's **create** (project first, then the tickets in it, then the dependency links). Report the keys and URLs. If a field (team, parent) can't be set, say so rather than silently dropping it.
 
 ## Proposal format
 
 ```
-## Epic: <title>
+## Project: <title>
 Goal: <1-2 sentences>   Team: <tracker.team, if any>   Source: <link>
 
 ### Overview

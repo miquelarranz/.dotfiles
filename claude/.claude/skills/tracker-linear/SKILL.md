@@ -1,6 +1,6 @@
 ---
 name: tracker-linear
-description: Linear tracker, via the Linear MCP server - fetch issues, look things up, move an issue to In Progress, In Review or Done (never backwards) assigning it to the user, and create an approved epic plus tickets. Use only when ~/.claude/machine.json names tracker-linear: when the orchestrator needs a ticket, its engine output has a `ticket` entry, or doc-to-tickets has an approved proposal to create.
+description: Linear tracker, via the Linear MCP server - fetch issues, look things up, move an issue to In Progress, In Review or Done (never backwards) assigning it to the user, and create an approved project plus tickets. Use only when ~/.claude/machine.json names tracker-linear: when the orchestrator needs a ticket, its engine output has a `ticket` entry, or doc-to-tickets has an approved proposal to create.
 ---
 
 # Tracker: Linear
@@ -24,7 +24,7 @@ Order: none < in_progress < in_review < done; `canceled` and `duplicate` count a
 
 ## lookup
 
-`get_issue` again, plus `list_comments` (`issueId`), the parent issue, sibling sub-issues (`list_issues` with `parentId`), the project (`get_project`) and any Linear document it links (`get_document`). Ask the user only what these cannot answer.
+`get_issue` again, plus `list_comments` (`issueId`), the project (`get_project`), sibling tickets in it (`list_issues` with `project`; for an old ticket that still has a parent, also the parent and its sub-issues via `parentId`) and any Linear document it links (`get_document`). Ask the user only what these cannot answer.
 
 ## move
 
@@ -45,19 +45,24 @@ Input: an approved proposal (`doc-to-tickets` shows it and waits for the user's 
 
 `save_issue` both creates and updates: omit `id` to create. When creating, `team` is required.
 
-1. **Team and project.** Team: `tracker.team` in `~/.claude/machine.json` (a team key such as `MIQ`), else ask (list them with `list_teams`). Project: `tracker.project` if set, else none. Do not assign tickets to individuals.
+1. **Team and project.** Team: `tracker.team` in `~/.claude/machine.json` (a team key such as `MIQ`), else ask (list them with `list_teams`). Project: `tracker.project` if set (see step 3). Do not assign tickets to individuals.
 2. **Avoid duplicates.** Before creating, `list_issues` (`team`, `query` with the title's key words) for each planned ticket. If a matching issue exists, show it to the user instead of creating another.
-3. **Epic.** Linear has no epic type: create the epic as a parent issue (`save_issue` with `team`, `title`, `description`, and `project` if set). When the proposal is large enough to be a project of its own and no `tracker.project` is set, ask once whether to create a Linear project for it instead (`save_project`).
-4. **Tickets.** `save_issue` for each, with `parentId` = the epic's key, in the team's default status, parents first. Title as proposed; the description holds Summary, Details and the Acceptance criteria checklist exactly as approved, written for people to read (short sentences, one term per concept). Put long implementation notes, file lists and reproduction steps at the end in a collapsible section:
+3. **Project (not epic).** A group of tickets is a Linear project, never a parent issue. Create it with `save_project`: `name`, `summary`, `description`, `addTeams: [team]`, `lead: "me"`. Skip this when `tracker.project` is set or the user names an existing project (`list_projects`); use that one. Tell the user "project", never "epic".
+4. **Tickets.** `save_issue` for each, with `project` set to that project and no `parentId`, in the team's default status, parents first (blockers before the tickets they block). Title as proposed; the description holds Summary, Details and the Acceptance criteria checklist exactly as approved, written for people to read (short sentences, one term per concept). Put long implementation notes, file lists and reproduction steps at the end in a collapsible section:
 
    ```
-   +++ Agent notes
+   >>> Agent notes
 
    ...
 
-   +++
+   >>>
    ```
 
    Add the type (Backend, Frontend, ...) with `labels` only if the team already has a matching label (`list_issue_labels`).
 5. **Dependencies.** Pass `blockedBy` (an array of keys) when creating a ticket whose blockers already exist, or `blocks` on the blocker. Both are append-only, so a later update never drops existing relations.
-6. Reply with a table of the new keys and URLs. If a field (team, project, parent, relation) could not be set, say so; never drop it silently. The keys can go straight to `/orchestrate MIQ-1 MIQ-2 ...`.
+6. Reply with a table of the new keys and URLs. If a field (team, project, relation) could not be set, say so; never drop it silently. The keys can go straight to `/orchestrate MIQ-1 MIQ-2 ...`.
+
+## Gotchas
+
+- `save_issue` with `state: "Done"` sometimes does not register. Pass the status type instead: `state: "completed"` works.
+- To remove a parent from an issue, pass real JSON `null` for `parentId`, not the string `"null"`.
