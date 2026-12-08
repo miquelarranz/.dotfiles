@@ -118,7 +118,7 @@
                 },
                 {
                   "id": "research",
-                  "label": "Research notes",
+                  "label": "Notes",
                   "icon": "mods/research-viewer/note.svg",
                   "when": {
                     "node": "research"
