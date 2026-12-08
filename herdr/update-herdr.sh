@@ -116,9 +116,9 @@ echo "== to do by hand =="
 command -v gh >/dev/null && gh auth status >/dev/null 2>&1 \
   || echo "  - better-sidebar shows PR badges through gh: install it and run 'gh auth login' (navigation works without it)"
 active="$(grep -o '"layout": *"[^"]*"' "$APP/shared.json" 2>/dev/null | sed 's/.*"\([^"]*\)"$/\1/' || true)"
-if [ -f "$APP/layouts/try-better.json" ] && [ "$active" != "try-better" ]; then
+if [ -f "$APP/layouts/me.json" ] && [ "$active" != "me" ]; then
   echo "  - the shown layout is '${active:-unknown}'. The active layout is not synced; to use the new one:"
-  echo "      herdr-app do layout.switch '{\"name\":\"try-better\"}'"
+  echo "      herdr-app do layout.switch '{\"name\":\"me\"}'"
 else
   echo "  - none"
 fi

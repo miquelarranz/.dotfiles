@@ -19,7 +19,7 @@ Works on macOS and on apt-based Linux (Ubuntu). `bootstrap.sh` installs the tool
 | `git` | stow symlinks | `.gitconfig` (identity comes from an untracked `~/.gitconfig.local`), global ignore |
 | `zsh` | stow symlinks | `.zshrc`, `.zprofile` (machine-specific and secret settings go in an untracked `~/.zshrc.work`) |
 | `ccstatusline` | stow symlinks | settings |
-| `herdr` | **copied, not linked** | config, theme, keys, layout, my mods (`my-tabs`, `spaces-edited`, `newtab-root`, `research-viewer`). Other people's mods are pinned, not copied (see below) |
+| `herdr` | **copied, not linked** | config, theme, keys, layout, my mods (`newtab-root`, `research-viewer`). Other people's mods are pinned, not copied (see below) |
 
 Stow runs with `--no-folding` so tools that write into `~/.claude` don't pollute this repo.
 
