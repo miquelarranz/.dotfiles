@@ -18,7 +18,7 @@ A tracker skill is `skills/tracker-<name>/` with a `SKILL.md` that implements th
 |---|---|---|
 | **fetch** | ticket keys, URLs or a search the user gave | per ticket: `key`, `title`, `description` (with acceptance criteria), `url`, `links` (blocks / blocked by), `parent`, `labels`, `assignee`, current `status` mapped to `none`/`in_progress`/`in_review`/`done` |
 | **move** | `{key, to, assign}` from the engine's `ticket` output; `to` is `in_progress`, `in_review` or `done` | moves the ticket forward (never backwards), assigns it to the user when `assign` is true and it is unassigned, then records the result with `orch.py set-ticket <KEY> <to>` or `orch.py set-ticket <KEY> failed:<to>` |
-| **create** (optional) | a proposal the user approved in `doc-to-tickets` (epic, tickets, dependencies) | creates the epic (or parent), the tickets under it and the dependency links, with `tracker.team` / `tracker.project` from `machine.json`; returns keys and URLs |
+| **create** (optional) | a proposal the user approved in `doc-to-tickets` (project, tickets, dependencies) | creates the project (a Linear project, not a parent issue), the tickets in it and the dependency links, with `tracker.team` / `tracker.project` from `machine.json`; returns keys and URLs |
 | **lookup** | a question about a ticket | reads comments, linked tickets, parent and linked documents, so the orchestrator asks the user only what the tracker cannot answer |
 
 `tracker.json`:
