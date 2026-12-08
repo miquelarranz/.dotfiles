@@ -105,4 +105,4 @@ fi
 
 echo "Done. Open a new shell. Later, after a git pull, run ./herdr/update-herdr.sh to bring Herdr up to date."
 echo "Select the Herdr layout once with:"
-echo "  herdr-app do layout.switch '{\"name\":\"my-layout\"}'"
+echo "  herdr-app do layout.switch '{\"name\":\"me\"}'"

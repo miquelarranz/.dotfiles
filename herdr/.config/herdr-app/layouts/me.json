@@ -29,18 +29,10 @@
               "id": "spaces",
               "type": "block",
               "content": {
-                "mod": "spaces-edited"
-              },
-              "size": {
-                "weight": 1
-              },
-              "min": 90
-            },
-            {
-              "id": "agents",
-              "type": "block",
-              "content": {
-                "mod": "agents"
+                "mod": "better-sidebar",
+                "props": {
+                  "view": "lists"
+                }
               },
               "size": {
                 "weight": 1
@@ -79,7 +71,39 @@
           "id": "tabs",
           "type": "block",
           "content": {
-            "mod": "my-tabs"
+            "mod": "better-tabs",
+            "props": {
+              "buttons": [
+                {
+                  "id": "github-prs",
+                  "label": "Pull requests",
+                  "icon": "mods/github-prs/pr.svg",
+                  "when": {
+                    "node": "github-prs"
+                  },
+                  "action": {
+                    "type": "panel",
+                    "container": "panel",
+                    "stack": "panel-body",
+                    "target": "github-prs"
+                  }
+                },
+                {
+                  "id": "research",
+                  "label": "Notes",
+                  "icon": "mods/research-viewer/note.svg",
+                  "when": {
+                    "node": "research"
+                  },
+                  "action": {
+                    "type": "panel",
+                    "container": "panel",
+                    "stack": "panel-body",
+                    "target": "research"
+                  }
+                }
+              ]
+            }
           },
           "size": {
             "px": 42
@@ -159,7 +183,7 @@
                       }
                     }
                   ],
-                  "active": "files"
+                  "active": "github-prs"
                 }
               ],
               "size": {
