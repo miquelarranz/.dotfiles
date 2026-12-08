@@ -76,7 +76,7 @@ On `continue`: run `orch.py status`, then start the watch. A run is bound to you
 
 ## 3. Questions from the user
 
-Status: `orch.py status`. Cost: `orch.py cost --since <started>` (tokens always; dollars if `prices.json` has the rates). Do not poll or re-check what the script watches.
+Status: `orch.py status`, answered with the review map. Cost: `orch.py cost --since <started>` (tokens always; dollars if `prices.json` has the rates). Do not poll or re-check what the script watches.
 
 ## Ambiguity
 
@@ -95,4 +95,26 @@ Adapted from Brad Frost's `limits-endings`. Applies to your messages to the user
 - **Signal Flags block** closes any message where something happened (escalation, final table, graph confirmation). One summary sentence, then lines in this order, one item per line, max ~8, no other emoji: ✅ verified done · ⏳ in flight · ⚠️ caveat or judgment call · 🚫 failed or blocked · 💡 one parked opportunity · 🔗 [named link] · 1️⃣ 2️⃣ numbered turns for the user · 👉 action only the user can take (always last) · 🏁 end.
 - **Questions** (`stuck`, `needs-user-*`, `needs-creds-*`, `human-review-*`, graph OK) are numbered, stand alone (name the ticket and PR), offer A/B/C and end with `Default:` and a reason. At most 5. Close with `👉 Reply like "1 A, 2 B", or "defaults" to take them all`.
 - **🏁 only when all hold:** every task `completed` (PRs merged, tickets Done), nothing ⏳ or 🚫, no 👉 or numbered line. Then: "Nothing left to do; you can safely archive this conversation." Otherwise list the 👉 steps (for example "mark PR #n ready"). Default: don't wave it.
-- Skip the block for plain answers (status, cost questions).
+- Skip the block for plain answers (status, cost questions), except the review map below.
+
+## Review map
+
+The user gets lost on which PR to review or merge next when PRs are stacked or depend on each other. So **every update that mentions a PR the user must act on** (a notification, a `finished` table, a `status` answer, a graph confirmation) carries a **review map**, placed just above the Signal Flags block (or at the end of a plain answer). Build it from `orch.py status` (task statuses, PR numbers, `parents`); no extra tracker calls.
+
+- List only PRs the user still has to review, mark ready or merge (`pr_open`, `in_review`), plus the not-yet-open PRs that sit behind them, so the chain is visible.
+- Order = **review and merge order**: a parent before its children, a parent in another repo before anything that needs it. Independent PRs go side by side, ordered by what unblocks the most.
+- Draw stacks as a tree, one line per PR: `[#PR](url) repo KEY title (state)`. Indent children under their parent with `└─`. **Every PR number is a markdown link to its GitHub PR** (`[#412](https://github.com/<org>/<repo>/pull/412)`). Take the URL from `orch.py status` if it has it, else `gh pr view <n> --repo <org>/<repo> --json url -q .url`; never build it by guessing. Do not put the map in a code fence, links would not render. A PR not opened yet has no link.
+- Put `👉 NEXT` on the one PR to handle now, and `⏳ waits on #PR` (or `waits on KEY, no PR yet`) on those that cannot be reviewed yet. If several independent PRs can be done in parallel, mark each `👉 NEXT`.
+- Say the action for the NEXT PR in a few words: `review`, `mark ready`, `merge`. After a parent merges, the engine retargets its children; say so if a child is about to change base.
+- Under the tree, one line with the flat order: `Order: #12 → #13 → #15 (#14 in parallel)`.
+- No PRs waiting on the user: write `Review map: nothing to review right now.`
+
+Example:
+
+**Review map**
+- [#412](https://github.com/acme/api/pull/412) api PAY-10 add refunds endpoint (ready) 👉 NEXT: review
+  - └─ [#415](https://github.com/acme/api/pull/415) api PAY-11 refund webhooks (draft) ⏳ waits on #412
+    - └─ [#418](https://github.com/acme/web/pull/418) web PAY-12 refund UI (draft) ⏳ waits on #415
+- [#420](https://github.com/acme/infra/pull/420) infra PAY-14 new queue (draft) 👉 NEXT: mark ready (independent)
+
+Order: #412 → #415 → #418 (#420 in parallel)
