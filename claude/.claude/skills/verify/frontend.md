@@ -69,7 +69,12 @@ For each `frontend` check:
 2. **After:** repeat the same steps with the build selected.
 3. **Assert:** what the criterion says must be visible is there (and for a fix, was absent or wrong before). Check `list_console_messages` for new errors and `list_network_requests` for failed calls.
 4. **Failure and edge states** named in the criteria (empty, error, loading, no permission): create them the way a user would (empty account, a blocked request via `emulate`), not by editing code.
-5. For interactions that are hard to see in a still, record a short video with `screencast_start`/`screencast_stop`.
+5. **Screenshots or video: you decide, per flow.** Take stills by default. Record a short video (`screencast_start`/`screencast_stop`, an `.mp4`) when a still would not show what the reviewer needs to see:
+   - **Video is better for:** a multi-step interaction (open, fill, submit, result), anything that changes over time (loading, transitions, animations, optimistic updates, toasts), drag and drop, focus and keyboard behaviour, or a bug that only shows while you interact.
+   - **Stills are enough for:** static copy, layout, a single state, visual differences between before and after.
+   - You may use both for one check (stills for the states, a clip for the interaction). Do not record everything: a reviewer should not have to watch a video to see a text change.
+   - Videos need `ffmpeg` (`which ffmpeg`). If it is missing, or the recording fails, use stills and say so in one line in the report's details ("video not recorded: ffmpeg missing"); this is not a not-verified item.
+   - Keep clips short (the interaction only, about 30 seconds at most) and small: GitHub limits upload size, so check the file size and fall back to stills if the upload is refused.
 
 ## Keep the param alive
 
@@ -81,7 +86,7 @@ Some in-app redirects and navigations drop the query param, which silently turns
 
 ## Evidence
 
-Save screenshots and videos in a temporary directory outside the repo, named `<n>-<check>-before.png` / `-after.png`. In the report reference them with absolute paths as `![before: <what>](/abs/path/1-x-before.png)`: `set_pr_section.py` uploads them with `gh pr edit --attach` and GitHub rewrites the links, so they render in the PR's Validation section. Put each before/after pair in a two-column table row with a one-line description of what differs. Never commit images to the repo.
+Save screenshots and videos in a temporary directory outside the repo, named `<n>-<check>-before.png` / `-after.png`. In the report reference them with absolute paths as `![before: <what>](/abs/path/1-x-before.png)`: `set_pr_section.py` uploads them with `gh pr edit --attach` and GitHub rewrites the links, so they render in the PR's Validation section. Put each before/after pair in a two-column table row with a one-line description of what differs. Videos are referenced the same way (`![before: <what>](/abs/path/1-x-after.mp4)`) and uploaded by the same script; put them in the collapsed Details section, with stills in the main table. Never commit images or videos to the repo.
 
 ## One-time setup (per machine)
 
