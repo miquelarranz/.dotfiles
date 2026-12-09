@@ -40,10 +40,9 @@ async function enter() {
 await send('Page.enable');
 const onLogin = `location.pathname.includes('login')`;
 // Wait for either the login form or a settled non-login page.
-const formShown = await until(`${has(EMAIL)} || ${has(PASS)}`, 12000);
+const formShown = await until(`${onLogin} && (${has(EMAIL)} || ${has(PASS)})`, 12000);
 if (!formShown) {
-  const where = await ev(`location.pathname`);
-  if (await ev(onLogin)) await finish(1, `NO FORM FOUND on ${where}`);
+  if (await ev(onLogin)) await finish(1, 'NO FORM FOUND on the login page');
   await finish(0, 'ALREADY LOGGED IN');
 }
 if (check) await finish(0, `FORM FOUND: email=${await ev(has(EMAIL))} password=${await ev(has(PASS))}`);
