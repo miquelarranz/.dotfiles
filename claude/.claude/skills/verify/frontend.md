@@ -33,11 +33,19 @@ The path depends on the app. Find it in the shell's routes: `app-shell/packages/
 ### 3. Two ways to select the build
 
 - **Query param** (default): append `?<name>Version=<sha>` to the URL. Easy to lose, see "Keep the param alive".
-- **Typortal** (`verify.frontend.mode: "typortal"` in machine.json, or when the user says the browser has it): the Chrome extension (Typeform/typortal-chrome-extension) redirects a service to a published version, set in its popup (Service overrides: pick the service, **Ver**, paste the hash) so nothing is lost on redirects. It is a Chrome extension, so the browser tools can only use it if they drive a Chrome that has it installed. If you cannot tell, use the query param.
+- **Typortal** (`verify.frontend.mode: "typortal"` in machine.json): the Chrome extension (Typeform/typortal-chrome-extension), installed in the agent's Chrome, redirects a service to a published version, set in its popup (Service overrides: pick the service, **Ver**, paste the hash) so nothing is lost on redirects.
 
-### 4. Login
+### 4. The agent's browser and login
 
-Use a browser profile that is already logged in to the env. If the page shows the login screen, that is **needs the user**: ask them to log in in that browser, then continue. Do not type credentials into the page yourself: the browser tools take a value as an argument, which would show it to you. Logging in from a script run through `creds run` would avoid that, but needs a login script and stored credentials: not built yet.
+The browser tools drive a **dedicated Chrome** (own profile `~/.cache/agent-chrome`, debug port 9222), never your everyday profile. The chrome-devtools MCP is configured with `--browser-url=http://127.0.0.1:9222`, so that Chrome must be running: start it first with `bash ~/.claude/skills/verify/scripts/agent-chrome.sh` (safe to repeat). The profile persists, so the login session and the Typortal extension stay between runs.
+
+`verify.frontend.login` in machine.json says how this machine logs in, and only matters for apps behind the admin login:
+
+- `script` (default where credentials exist): run `python3 ~/.claude/skills/orchestrate/scripts/orch.py creds run -- node ~/.claude/skills/verify/scripts/login.mjs "<admin url>"` before the checks. It fills the login form of the test account using `TF_AGENT_EMAIL` and `TF_AGENT_PASSWORD` from the credentials store, so you never see them. Output: `LOGGED IN`, `ALREADY LOGGED IN`, or `LOGIN FAILED: ...` (credentials rejected or expired: ask the user). Check they are stored with `orch.py creds check TF_AGENT_EMAIL TF_AGENT_PASSWORD`; if missing, ask the user to add them to `~/.local/state/orchestrate/credentials.json` by hand (do not ask them to paste a password into the chat).
+- `manual`: if the page shows the login screen, ask the user to log in in that Chrome, then continue.
+- `none`: no login is needed (local apps, or an app with no auth). Skip this step.
+
+Apps that need no login (a local app, a public page) skip it whatever the setting. Typortal is installed once in that Chrome (see "One-time setup" below).
 
 ### 5. Feature flags (needs the user, for now)
 
@@ -74,3 +82,10 @@ Some in-app redirects and navigations drop the query param, which silently turns
 ## Evidence
 
 Save screenshots and videos in a temporary directory outside the repo, named `<n>-<check>-before.png` / `-after.png`. In the report reference them with absolute paths as `![before: <what>](/abs/path/1-x-before.png)`: `set_pr_section.py` uploads them with `gh pr edit --attach` and GitHub rewrites the links, so they render in the PR's Validation section. Put each before/after pair in a two-column table row with a one-line description of what differs. Never commit images to the repo.
+
+## One-time setup (per machine)
+
+1. `bash ~/.claude/skills/verify/scripts/agent-chrome.sh` opens the agent's Chrome.
+2. Typortal: download the latest `typortal.zip` release of Typeform/typortal-chrome-extension (`gh release download -R Typeform/typortal-chrome-extension --pattern typortal.zip`), unzip it into a permanent folder (for example `~/.cache/agent-chrome-extensions/ext`), then in that Chrome open `chrome://extensions`, enable Developer mode, **Load unpacked**, pick the folder. Pin it. It stays across runs; update it by repeating this with a new release.
+3. Store the test account: add `TF_AGENT_EMAIL` and `TF_AGENT_PASSWORD` to `~/.local/state/orchestrate/credentials.json` yourself (mode 600).
+4. Set `verify.frontend.mode` to `typortal` once its overrides work, and `verify.frontend.login` to `script`.

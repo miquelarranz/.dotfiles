@@ -31,12 +31,12 @@ Read `verify` in `~/.claude/machine.json` (no file or key: only `local`):
 ```json
 "verify": {
   "backends": ["ephemeral", "local"],
-  "frontend": {"mode": "param"},
+  "frontend": {"mode": "param", "login": "script"},
   "notes": "~/.claude/verify-notes.md"
 }
 ```
 
-`frontend.mode` is `param` (query-string version, default) or `typortal` (the Typortal Chrome extension selects the build). `notes` is an optional per-machine markdown file with quirks (how to start dependencies, VPN, which browser profile is logged in). Read it if it exists.
+`frontend.mode` is `param` (query-string version, default) or `typortal` (the Typortal Chrome extension selects the build). `frontend.login` is `script` (log in the test account with `scripts/login.mjs`), `manual` (ask the user) or `none` (no login needed). `notes` is an optional per-machine markdown file with quirks (how to start dependencies, VPN, which browser profile is logged in). Read it if it exists.
 
 | Kind | Backend | How |
 |---|---|---|
