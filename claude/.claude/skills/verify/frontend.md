@@ -1,6 +1,6 @@
 # Frontend verification
 
-Covers `[frontend]`. Runs against the PR's **preview build**, in a real browser, with before/after screenshots.
+Covers the `frontend` kind. Runs against the PR's **preview build**, in a real browser, with before/after screenshots.
 
 ## 1. Find the preview parameter
 
@@ -19,18 +19,18 @@ No comment yet: CI is still building. Poll for up to 20 minutes, then report **n
 
 ## 2. Which URL and login
 
-The page to open comes from the ticket's `[frontend]` line (page, state, what must be visible). The base URL, the account to use and how the browser is logged in come from `verify.notes` in machine.json. If they are not written there, ask the user once and offer to add them to the notes file. Never type credentials into a page: use an already-logged-in browser profile.
+The page and state to open come from the acceptance criterion the check proves and from the diff (which screen the changed component lives on). The base URL, the account to use and how the browser is logged in come from `verify.notes` in machine.json. If they are not written there, ask the user once and offer to add them to the notes file. Never type credentials into a page: use an already-logged-in browser profile.
 
 ## 3. Drive the browser
 
 Load the browser tools with ToolSearch (`mcp__chrome-devtools__*`: `navigate_page`, `take_screenshot`, `take_snapshot`, `evaluate_script`, `list_console_messages`, `list_network_requests`, `wait_for`, `click`, `fill`, `emulate`, `resize_page`).
 
-For each `[frontend]` line:
+For each `frontend` check:
 
 1. **Before:** open the URL without the param. Reach the state (clicks, form values). Same viewport every time (`resize_page`, e.g. 1440x900; add a narrow one only if the ticket asks). `take_screenshot` and `take_snapshot` (the text snapshot is what you assert on).
 2. **After:** repeat the same steps with the param. Same screenshot and snapshot.
 3. **Assert** from the snapshot, not from the picture: the thing the ticket says must be visible is there (and, for a fix, was absent or wrong before). Also check `list_console_messages` for new errors and `list_network_requests` for failed calls.
-4. **Failure and edge states** named in the ticket: empty, error, loading, permission. Create them the way a user would (empty account, blocked request via `emulate` or a network condition), not by editing code.
+4. **Failure and edge states** named in the criteria: empty, error, loading, permission. Create them the way a user would (empty account, blocked request via `emulate` or a network condition), not by editing code.
 
 ## 4. Keep the param alive
 

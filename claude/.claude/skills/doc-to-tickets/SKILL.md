@@ -51,17 +51,8 @@ Link the relevant part of the source.>
 - <the concrete changes this ticket makes: endpoint, field, table, component, flag, event...>
 
 **Acceptance criteria**
-- [ ] <one observable behaviour per line, with concrete values: input and expected status/result>
-
-**To verify**
-(What a validator must exercise on the running change. Tag each line with its kind, name the concrete input and expected result, and include failure paths.)
-- [api] `POST /accounts/{id}/consents` with a valid body -> 201, `status: subscribed`
-- [api] same call without a token -> 401; another account's id -> 403/404
-- [mcp] tool `<name>` called with <input> -> <expected>
-- [migration] applies on an empty DB, rolls back, applies again
-- [consumer] publishing <event> causes <side effect>; a duplicate event is ignored
-- [frontend] <flow/state> at <page>: <what must be visible>; compare before/after
-- [flag] with `<flag>` off: <behaviour>; on: <behaviour>
+- [ ] <one observable behaviour per line, with concrete values where the source gives them>
+- [ ] <failure and edge behaviour, one per line>
 ```
 
 ### Open questions / assumptions
@@ -70,14 +61,11 @@ Link the relevant part of the source.>
 
 ## Ticket content rules
 
-- **Lint, tests and build are assumed** on every ticket: never list them. The one exception is a specific behaviour that new tests must cover, which goes in Acceptance criteria as behaviour, not as "tests pass".
-- **Changes** lists what the ticket changes, concretely, so the reviewer and the validator can diff it against the PR.
-- **Acceptance criteria** are observable behaviours with concrete values. Not "works", but "returns 409 when the consent already exists".
-- **To verify** is what the validator exercises on the running change, one tagged line each: `[api]`, `[mcp]`, `[migration]`, `[consumer]`, `[frontend]`, `[flag]`. Each names the input and the expected result. Write it so the scenarios can be inferred from the ticket alone: no "test the endpoint" without saying what to send and expect.
-- **Failure paths on every ticket**: name the concrete errors, invalid inputs, authorization cases and corner cases, not only the happy path.
-- **`[flag]`**: required when the ticket adds, changes or is gated by a feature flag (off and on).
-- **`[migration]`**: required when the ticket includes a DB migration.
-- **`[frontend]`**: name the page, the state (empty, error, loading, permissions) and what must be visible. The validator compares before and after.
+- **Lint, tests and build are assumed** on every ticket: never list them. A specific behaviour that new tests must cover is written as behaviour.
+- **Changes** lists what the ticket changes, concretely, so a reviewer can diff it against the PR.
+- **Acceptance criteria** are observable behaviours, written from the outside (what a caller, a user or the next system sees), not implementation steps. Concrete where the source supports it ("returns 409 when the consent already exists"), abstract enough that whoever builds and verifies the ticket can choose how to test it. Do not prescribe test tools, environments or test types.
+- Cover failure paths, not only the happy one: errors, invalid input, authorization, empty and missing data.
+- If the ticket is behind a feature flag, say what happens with it off and on. If it migrates data, say what must hold for existing data. For UI, say what the user sees in each state (empty, error, loading, no permission).
 - Use "Backend" for any ticket deployed via service-charts.
 - Don't invent criteria the source doesn't support; put doubts in Open questions.
 

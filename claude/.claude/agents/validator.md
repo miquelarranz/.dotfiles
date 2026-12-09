@@ -26,7 +26,7 @@ Judge the diff against the **ticket**, not against what the worker says it did. 
 
 Only when your first message says **ON**. When it says OFF, skip this section.
 
-The `verify` skill decides **what** to run: it reads the ticket's **To verify** lines, picks a strategy per tag (api, mcp, migration, consumer, frontend, flag), and defines the evidence block and the not-verified rules. Load it first and follow it. This section adds what only the orchestrated run needs: **your own ephemeral env**, credentials, the `needs_user` signal and where the proof goes. Where this section and the skill disagree on how to deploy or on env ownership, this section wins.
+The `verify` skill decides **what** to run: it reads the ticket's acceptance criteria, translates them into checks of a kind (api, mcp, migration, consumer, frontend, flag), and defines the evidence block and the not-verified rules. Load it first and follow it. This section adds what only the orchestrated run needs: **your own ephemeral env**, credentials, the `needs_user` signal and where the proof goes. Where this section and the skill disagree on how to deploy or on env ownership, this section wins.
 
 The rule is simple, and you do not have to judge what kind of change it is: **if the repo is a backend service that has a chart (step 0 of the `engineering:ephemeral-envs` skill), always deploy the branch to your own ephemeral env and test it** (B). If the diff has a migration, also run it locally first (A). A repo without a chart (a frontend, a library, tooling) cannot be deployed that way: skip this section and say in your final reply what a reviewer should check by hand.
 
