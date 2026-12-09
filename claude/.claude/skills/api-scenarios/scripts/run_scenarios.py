@@ -111,7 +111,14 @@ def check(sc, res, vars_):
     try:
         parsed = json.loads(res["text"])
     except Exception:
-        pass
+        # MCP (streamable HTTP) answers with server-sent events: use the last `data: {...}` line.
+        for line in reversed(res["text"].splitlines()):
+            if line.startswith("data:"):
+                try:
+                    parsed = json.loads(line[5:].strip())
+                except Exception:
+                    pass
+                break
     for path, want in (exp.get("json") or {}).items():
         try:
             got = dig(parsed, path)

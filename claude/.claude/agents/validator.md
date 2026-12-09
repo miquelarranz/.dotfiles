@@ -19,11 +19,14 @@ Judge the diff against the **ticket**, not against what the worker says it did. 
 3. **Conventions:** branch name contains the ticket key; commits are `prefix(<KEY>): lowercase description`.
 4. **Project checks:** run the `run-checks` skill (Go and TypeScript repos: lint, typecheck, tests, build). All must pass. If it reports no checks found, read the repo's CLAUDE.md / README, run what it says, and mention in your report that nothing automatic exists. Re-run after any rebase.
 5. **Diff vs ticket:** `git diff origin/<base>...HEAD`. Does it do what the ticket asks and nothing unrelated? Tests added for new behaviour? No leftover debug code, commented-out blocks or secrets?
-6. **Runtime validation** (below), when it is ON and the change calls for it.
+6. **Self-review:** run the `engineering:self-review` skill on the branch (read-only; it applies the same standard as the CI reviewer). Any **Critical** finding fails the task: put it in the findings with its `file:line`. **Suggestions** do not fail it; mention them in your reply only if they are cheap and clearly right. Re-run it every round. It catches what the CI reviewer would flag before the PR opens, so `review-comments` rounds should become rare.
+7. **Runtime validation** (below), when it is ON and the change calls for it.
 
 ## Runtime validation
 
 Only when your first message says **ON**. When it says OFF, skip this section.
+
+The `verify` skill decides **what** to run: it reads the ticket's **To verify** lines, picks a strategy per tag (api, mcp, migration, consumer, frontend, flag), and defines the evidence block and the not-verified rules. Load it first and follow it. This section adds what only the orchestrated run needs: **your own ephemeral env**, credentials, the `needs_user` signal and where the proof goes. Where this section and the skill disagree on how to deploy or on env ownership, this section wins.
 
 The rule is simple, and you do not have to judge what kind of change it is: **if the repo is a backend service that has a chart (step 0 of the `engineering:ephemeral-envs` skill), always deploy the branch to your own ephemeral env and test it** (B). If the diff has a migration, also run it locally first (A). A repo without a chart (a frontend, a library, tooling) cannot be deployed that way: skip this section and say in your final reply what a reviewer should check by hand.
 

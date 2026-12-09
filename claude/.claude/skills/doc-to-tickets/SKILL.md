@@ -47,31 +47,38 @@ Blocked by: none   Blocks: T3 (<why>)
 (`path/to/file.go:Func`), API/schema/contract changes, rollout/flag notes.
 Link the relevant part of the source.>
 
+**Changes**
+- <the concrete changes this ticket makes: endpoint, field, table, component, flag, event...>
+
 **Acceptance criteria**
-- [ ] ...specific, verifiable behaviours for this ticket...
-- [ ] Linter passes (`make lint` / repo equivalent)
-- [ ] Tests added/updated and passing (`make test` / repo equivalent), including tests that cover the new code introduced by this ticket
-- [ ] (Frontend only) Manually validated by the assignee: <the concrete flow/states to check in the browser>
-- [ ] Happy path and failure paths covered (errors, invalid input, edge cases): <the concrete ones for this ticket>
-- [ ] (If flagged) Tested with the feature flag off and on
-- [ ] (If it has a migration) Migration run locally, no issues
-- [ ] (Backend only, if this machine has the `engineering:ephemeral-envs` skill) Tested on an ephemeral env (`tf env dev`, or `tf env deploy` with the PR's `dev-<hash>` image): <the concrete scenario to verify>
+- [ ] <one observable behaviour per line, with concrete values: input and expected status/result>
+
+**To verify**
+(What a validator must exercise on the running change. Tag each line with its kind, name the concrete input and expected result, and include failure paths.)
+- [api] `POST /accounts/{id}/consents` with a valid body -> 201, `status: subscribed`
+- [api] same call without a token -> 401; another account's id -> 403/404
+- [mcp] tool `<name>` called with <input> -> <expected>
+- [migration] applies on an empty DB, rolls back, applies again
+- [consumer] publishing <event> causes <side effect>; a duplicate event is ignored
+- [frontend] <flow/state> at <page>: <what must be visible>; compare before/after
+- [flag] with `<flag>` off: <behaviour>; on: <behaviour>
 ```
 
 ### Open questions / assumptions
 - ...
 ```
 
-## Acceptance criteria rules
+## Ticket content rules
 
-- Every ticket: ticket-specific, verifiable criteria first, then the standard ones.
-- **Standard on every ticket**: linter passes; tests added/updated and passing. Use the repo's real commands (check the Makefile / `package.json`; for frontend tickets say lint + typecheck + tests).
-- **Backend tickets additionally**: where the `engineering:ephemeral-envs` skill exists, tested on an ephemeral environment, with the concrete scenario to exercise spelled out, not just "tested on ephemeral"; elsewhere, tested against a running instance with the concrete scenario spelled out. Use the term "Backend" for any ticket deployed via service-charts.
-- **Frontend tickets additionally**: manual validation of the change by whoever executes the ticket (also when they work with agents; an agent's passing tests don't replace it). Spell out the flows and states to check (happy path, empty/error/loading states, permissions, responsive/a11y basics where relevant). This is a requirement written into the ticket, not a step the skill performs.
-- **Failure paths on every ticket**: not just the happy path. Name the concrete errors, invalid inputs and corner cases for that ticket. Keep this domain-generic.
-- **Feature flag (conditional)**: if the ticket adds, changes or is gated by a feature flag, require testing with the flag off and on.
-- **Migration (conditional)**: if the ticket includes a DB migration, require running it locally and checking for issues.
-- **New code needs new tests**, not just a green existing suite: say which behaviours the new tests must cover.
+- **Lint, tests and build are assumed** on every ticket: never list them. The one exception is a specific behaviour that new tests must cover, which goes in Acceptance criteria as behaviour, not as "tests pass".
+- **Changes** lists what the ticket changes, concretely, so the reviewer and the validator can diff it against the PR.
+- **Acceptance criteria** are observable behaviours with concrete values. Not "works", but "returns 409 when the consent already exists".
+- **To verify** is what the validator exercises on the running change, one tagged line each: `[api]`, `[mcp]`, `[migration]`, `[consumer]`, `[frontend]`, `[flag]`. Each names the input and the expected result. Write it so the scenarios can be inferred from the ticket alone: no "test the endpoint" without saying what to send and expect.
+- **Failure paths on every ticket**: name the concrete errors, invalid inputs, authorization cases and corner cases, not only the happy path.
+- **`[flag]`**: required when the ticket adds, changes or is gated by a feature flag (off and on).
+- **`[migration]`**: required when the ticket includes a DB migration.
+- **`[frontend]`**: name the page, the state (empty, error, loading, permissions) and what must be visible. The validator compares before and after.
+- Use "Backend" for any ticket deployed via service-charts.
 - Don't invent criteria the source doesn't support; put doubts in Open questions.
 
 ## Don't
