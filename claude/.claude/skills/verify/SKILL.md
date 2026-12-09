@@ -31,19 +31,20 @@ Read `verify` in `~/.claude/machine.json` (no file or key: only `local`):
 ```json
 "verify": {
   "backends": ["ephemeral", "local"],
+  "frontend": {"mode": "param"},
   "notes": "~/.claude/verify-notes.md"
 }
 ```
 
-`notes` is an optional per-machine markdown file with quirks (how to start dependencies, VPN, which browser profile is logged in). Read it if it exists.
+`frontend.mode` is `param` (query-string version, default) or `typortal` (the Typortal Chrome extension selects the build). `notes` is an optional per-machine markdown file with quirks (how to start dependencies, VPN, which browser profile is logged in). Read it if it exists.
 
 | Kind | Backend | How |
 |---|---|---|
 | `api` `mcp` | `ephemeral` if available and the repo has a service chart, else `local` | `backend.md` |
 | `consumer` | `local` | `backend.md` |
 | `migration` | `local` only, never on an ephemeral env (it runs on shared staging databases) | `backend.md` |
-| `flag` | same backend as the check it modifies, run once off and once on | `backend.md` |
-| `frontend` | `ephemeral` (the PR's preview build) | `frontend.md` |
+| `flag` | same backend as the check it modifies, run once off and once on. On ephemeral the user sets the flag (see `backend.md`) | `backend.md` |
+| `frontend` | `ephemeral` (Typeform admin apps: the PR's preview build on the env's admin URL) or `local` (anything else: run from the branch, no hash) | `frontend.md` |
 
 A check whose backend this machine lacks is **not verified**, never skipped quietly. Library and infra changes have no strategy here: say "manual" for them.
 
@@ -57,7 +58,8 @@ Never print, store or commit credentials. Use `creds run` where it exists, other
 
 Three outcomes besides pass/fail:
 
-- **Not verified**: something outside the code stops you (no VPN, no env, no Docker, no credentials, preview not built). Record what and why. Do not fail the task.
+- **Ask first, for the VPN**: if an env URL does not respond, ask the user whether the VPN is up before giving up.
+- **Not verified**: something outside the code stops you (no env, no Docker, no credentials, preview not built, or the user cannot fix the VPN). Record what and why. Do not fail the task.
 - **Needs the user**: the expected result is not defined, you cannot work out how to test it, or running it would touch shared data. Ask once, short, with what you already tried. Under the orchestrator, the validator uses `orch.py signal needs_user --note "..."` and waits; in a plain session, ask the user directly.
 - **Manual**: the user says they will test it themselves. Record it as "manual test needed".
 
@@ -77,4 +79,4 @@ Three outcomes besides pass/fail:
 <details><summary>Requests, responses and logs</summary> ... </details>
 ```
 
-Rules: only things run on the deployed or local service go in it. No lint or unit test results. Failures show the request or step, the expected result and what actually happened. For `frontend` rows add the screenshots (see `frontend.md` for where they go). Under the orchestrator put the block in the PR description with `python3 ~/.claude/skills/api-scenarios/scripts/set_pr_section.py <pr> <report.md>` (it replaces the previous round's section); otherwise print it and offer to do that.
+Rules: only things run on the deployed or local service go in it. No lint or unit test results. Failures show the request or step, the expected result and what actually happened. For `frontend` rows add before/after screenshots as `![...](/abs/path.png)`: `set_pr_section.py` uploads them with `gh pr edit --attach`. Under the orchestrator put the block in the PR description with `python3 ~/.claude/skills/api-scenarios/scripts/set_pr_section.py <pr> <report.md>` (it replaces the previous round's section); otherwise print it and offer to do that.

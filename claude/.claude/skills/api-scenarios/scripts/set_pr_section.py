@@ -5,7 +5,7 @@ Usage: set_pr_section.py <pr-number> <report.md> [--comment] [--keep-comments] [
 
 The report comes from run_scenarios.py and is wrapped in <!-- validation:start --> / <!-- validation:end -->.
 
-Default: a `## Validation` section in the PR description. It replaces the one from an earlier round and leaves the rest of the
+Default: a `## Validation` section in the PR description. Local images or videos the report references with an absolute path are uploaded with `gh pr edit --attach`. It replaces the one from an earlier round and leaves the rest of the
 description (the template, the ticket link) untouched. Validation comments that your account posted earlier (anything
 carrying the marker) are deleted, so the PR does not collect them. --keep-comments leaves them.
 --comment: instead keep exactly one validation comment, edited in place on every round (the description is not touched).
@@ -13,11 +13,14 @@ carrying the marker) are deleted, so the PR does not collect them. --keep-commen
 Run it inside the repo.
 """
 import json
+import os
+import re
 import subprocess
 import sys
 import tempfile
 
 START, END = "<!-- validation:start -->", "<!-- validation:end -->"
+IMAGE_REF = re.compile(r"!\[[^\]]*\]\(([^)\s]+\.(?:png|jpe?g|gif|webp|mp4|mov|webm))\)", re.I)
 
 
 def gh(*args):
@@ -77,7 +80,12 @@ def main():
         return
     with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as f:
         f.write(new)
-    gh("pr", "edit", pr, "--body-file", f.name)
+    # Local images/videos referenced in the report (![alt](/abs/path.png)) are uploaded by gh and the reference is rewritten.
+    attach = []
+    for m in IMAGE_REF.finditer(section):
+        if os.path.isfile(os.path.expanduser(m.group(1))):
+            attach += ["--attach", os.path.expanduser(m.group(1))]
+    gh("pr", "edit", pr, "--body-file", f.name, *attach)
     removed = 0
     if "--keep-comments" not in flags:
         for c in mine:

@@ -28,11 +28,11 @@ Only when your first message says **ON**. When it says OFF, skip this section.
 
 The `verify` skill decides **what** to run: it reads the ticket's acceptance criteria, translates them into checks of a kind (api, mcp, migration, consumer, frontend, flag), and defines the evidence block and the not-verified rules. Load it first and follow it. This section adds what only the orchestrated run needs: **your own ephemeral env**, credentials, the `needs_user` signal and where the proof goes. Where this section and the skill disagree on how to deploy or on env ownership, this section wins.
 
-The rule is simple, and you do not have to judge what kind of change it is: **if the repo is a backend service that has a chart (step 0 of the `engineering:ephemeral-envs` skill), always deploy the branch to your own ephemeral env and test it** (B). If the diff has a migration, also run it locally first (A). A repo without a chart (a frontend, a library, tooling) cannot be deployed that way: skip this section and say in your final reply what a reviewer should check by hand.
+The rule is simple, and you do not have to judge what kind of change it is: **if the repo is a backend service that has a chart (step 0 of the `engineering:ephemeral-envs` skill), always deploy the branch to your own ephemeral env and test it** (B). If the diff has a migration, also run it locally first (A). A frontend is not deployed that way: its `frontend` checks follow the `verify` skill's `frontend.md` against the task's own env (preview hash, before/after screenshots). A library or tooling repo has no runtime strategy: skip this section and say in your final reply what a reviewer should check by hand.
 
 Three kinds of outcome:
 - **Fail:** the deployed service behaves differently from the ticket or the spec. Send it back like any finding.
-- **Not verified:** something outside the code stops you from testing (no VPN, no env, no Docker, no credentials, create timed out). Do not fail the task. Say what was not verified, and why, in your final reply; it is not written to GitHub.
+- **Not verified:** something outside the code stops you from testing (no env, no Docker, no credentials, create timed out; for no VPN, ask first via `needs_user`). Do not fail the task. Say what was not verified, and why, in your final reply; it is not written to GitHub.
 - **Needs the user:** you cannot work out how to test it, the ticket does not say what correct looks like, or a deploy would run migrations on shared data. Do not guess and do not silently skip: ask (see Asking the user).
 
 ### A. Migrations, locally
@@ -43,7 +43,7 @@ Follow the repo's CLAUDE.md (for example `make up-deps` starts Postgres in Docke
 
 Every task gets **its own ephemeral env**, so validators never step on each other or on the user's. You create it the first time you need it, reuse it in every later round of the same task, and the engine deletes it after the PR is merged. **Never use, change or delete the env in the user's tf config**, and never delete any env yourself. Use the `engineering:ephemeral-envs` skill for the commands, always with `--env "$NS"`; these rules override its "ask the user" steps:
 
-1. **Preconditions** (any missing means **not verified**): the repo's service has a chart (skill step 0); `tf` works and the VPN is up; test credentials exist (see Credentials). **If the diff adds migrations**, a deploy runs them against the **shared staging databases**: ask the user first (see Asking the user) and deploy only after they agree; until then only A applies.
+1. **Preconditions** (any missing means **not verified**): the repo's service has a chart (skill step 0); `tf` works and the VPN is up (if it looks down, ask first via `needs_user`); test credentials exist (see Credentials). **If the diff adds migrations**, a deploy runs them against the **shared staging databases**: ask the user first (see Asking the user) and deploy only after they agree; until then only A applies.
 2. **Your env.** Read your own terminal's labels (`hc get "$HC_TERMINAL_ID"`): an `env` label is your env from an earlier round, `NS`. If you have one and `kubectl --context dev -n "$NS" get deploy` still works, reuse it (and `tf env extend --ttl 24 --env "$NS"` if little time is left). Otherwise create one:
    1. `python3 ~/.claude/skills/orchestrate/scripts/orch.py lock ephemeral-create` (creating an env switches tf's *current* env, so do it one at a time).
    2. Note the current one: `PREV=$(tf env info -q --kind tf 2>/dev/null | awk '{print $2}')`.

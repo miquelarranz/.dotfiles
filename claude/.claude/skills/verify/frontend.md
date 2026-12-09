@@ -1,47 +1,76 @@
 # Frontend verification
 
-Covers the `frontend` kind. Runs against the PR's **preview build**, in a real browser, with before/after screenshots.
+Covers the `frontend` kind: a real browser, before and after screenshots, against the PR's build.
 
-## 1. Find the preview parameter
+Two modes, chosen by where this machine can run it (`verify.backends` in machine.json):
 
-Every frontend PR gets a bot comment like:
+- **Typeform admin apps** (`ephemeral`): the PR build is served through the shell of an ephemeral env, selected with a version hash.
+- **Anything else, or no ephemeral** (`local`): run the app from the branch on localhost. No hash is needed.
+
+## Typeform admin apps (ephemeral)
+
+### 1. Preview hash
+
+Every frontend PR gets a bot comment:
 
 > *[BOT]* Preview available, append `?workflowsVersion=7a54f5d4...` to a form url to check it out.
 
-The parameter name is per app (`workflowsVersion` for automations); the value is a commit SHA. Read it from the PR comments and take the **last** match, so a newer push wins:
+The param name is per app (`workflowsVersion` for automations, and so on); the value is a commit SHA. Take the **last** match so a newer push wins:
 
 ```bash
 gh pr view <pr> --json comments --jq '.comments[].body' \
   | grep -oE 'append `\?[A-Za-z]+Version=[0-9a-f]{7,40}`' | tail -1
 ```
 
-No comment yet: CI is still building. Poll for up to 20 minutes, then report **not verified: preview not built**. The `after` state needs the param; the `before` state is the same URL without it.
+No comment yet means CI is still building: poll up to 20 minutes, then report not verified: preview not built.
 
-## 2. Which URL and login
+### 2. URL
 
-The page and state to open come from the acceptance criterion the check proves and from the diff (which screen the changed component lives on). The base URL, the account to use and how the browser is logged in come from `verify.notes` in machine.json. If they are not written there, ask the user once and offer to add them to the notes file. Never type credentials into a page: use an already-logged-in browser profile.
+`https://admin.<env>.tfdev.typeform.com/<path>`, where `<env>` is the ephemeral env's name (the same URL on `staging` is `admin.staging.tfdev.typeform.com`, never test there). Under the orchestrator use the task's own env (the validator creates and reuses it). In a plain session use `tf env info` for the current env, and ask if there is none.
 
-## 3. Drive the browser
+The path depends on the app. Find it in the shell's routes: `app-shell/packages/app/src/components/routes.tsx` (for example workflows lives at `/accounts/<accountId>/workflows` and `/accounts/<accountId>/workflows/<workflowId>`). The account id is the test account's. Take the page from the acceptance criterion the check proves and from the diff.
 
-Load the browser tools with ToolSearch (`mcp__chrome-devtools__*`: `navigate_page`, `take_screenshot`, `take_snapshot`, `evaluate_script`, `list_console_messages`, `list_network_requests`, `wait_for`, `click`, `fill`, `emulate`, `resize_page`).
+### 3. Two ways to select the build
+
+- **Query param** (default): append `?<name>Version=<sha>` to the URL. Easy to lose, see "Keep the param alive".
+- **Typortal** (`verify.frontend.mode: "typortal"` in machine.json, or when the user says the browser has it): the Chrome extension (Typeform/typortal-chrome-extension) redirects a service to a published version, set in its popup (Service overrides: pick the service, **Ver**, paste the hash) so nothing is lost on redirects. It is a Chrome extension, so the browser tools can only use it if they drive a Chrome that has it installed. If you cannot tell, use the query param.
+
+### 4. Login
+
+Use a browser profile that is already logged in to the env. If the page shows the login screen, that is **needs the user**: ask them to log in in that browser, then continue. Do not type credentials into the page yourself: the browser tools take a value as an argument, which would show it to you. Logging in from a script run through `creds run` would avoid that, but needs a login script and stored credentials: not built yet.
+
+### 5. Feature flags (needs the user, for now)
+
+Client-side flags are overridden in Typortal's popup (Feature flag overrides: pick the flag, choose true/false, reload). Server-side flags cannot be overridden there. Under this skill: when a check needs a flag off and on, ask the user to set it (say which flag and value) and carry on once they confirm; do it for off, then for on.
+
+### 6. VPN and reachability
+
+If the env URL does not load, or the shell reports it cannot reach the env, ask the user (is the VPN up?) instead of marking the check not verified. Only after they say they cannot fix it is it not verified.
+
+## Locally (no ephemeral, or a non-Typeform app)
+
+Run the app from the branch's worktree with the repo's own dev command (README or CLAUDE.md); the **after** state is that URL. For **before**, start the base branch (`origin/<base>`) in a second worktree on another port and open the same path. Use the same data in both. If the app needs backends the machine does not have, that check is not verified, with the reason. Notes on how to start apps on this machine go in the `verify.notes` file.
+
+## Driving the browser
+
+Load the tools with ToolSearch (`mcp__chrome-devtools__*`: `navigate_page`, `take_screenshot`, `take_snapshot`, `evaluate_script`, `list_console_messages`, `list_network_requests`, `wait_for`, `click`, `fill`, `emulate`, `resize_page`, `screencast_start`/`screencast_stop`).
 
 For each `frontend` check:
 
-1. **Before:** open the URL without the param. Reach the state (clicks, form values). Same viewport every time (`resize_page`, e.g. 1440x900; add a narrow one only if the ticket asks). `take_screenshot` and `take_snapshot` (the text snapshot is what you assert on).
-2. **After:** repeat the same steps with the param. Same screenshot and snapshot.
-3. **Assert** from the snapshot, not from the picture: the thing the ticket says must be visible is there (and, for a fix, was absent or wrong before). Also check `list_console_messages` for new errors and `list_network_requests` for failed calls.
-4. **Failure and edge states** named in the criteria: empty, error, loading, permission. Create them the way a user would (empty account, blocked request via `emulate` or a network condition), not by editing code.
+1. **Before:** open the URL without the version selection (param absent, Typortal override off). Reach the state (clicks, form values). Use the same viewport every time (`resize_page`, for example 1440x900; add a narrow one only if the criteria ask). `take_screenshot` and `take_snapshot`; assert on the text snapshot, not on the picture.
+2. **After:** repeat the same steps with the build selected.
+3. **Assert:** what the criterion says must be visible is there (and for a fix, was absent or wrong before). Check `list_console_messages` for new errors and `list_network_requests` for failed calls.
+4. **Failure and edge states** named in the criteria (empty, error, loading, no permission): create them the way a user would (empty account, a blocked request via `emulate`), not by editing code.
+5. For interactions that are hard to see in a still, record a short video with `screencast_start`/`screencast_stop`.
 
-## 4. Keep the param alive
+## Keep the param alive
 
-Some in-app redirects and navigations drop the query param, which silently turns the "after" run into a "before" run. So after **every** navigation or click that changes the URL:
+Some in-app redirects and navigations drop the query param, which silently turns the "after" run into a "before" run. After **every** navigation or click that changes the URL:
 
-1. `evaluate_script` -> `new URL(location.href).searchParams.get('<name>')`.
-2. If it is missing or has a different value: add it back (`navigate_page` to the same path with the param), then redo the step that lost it. Note "param dropped at <step>" in the evidence; it is useful to the reviewer.
-3. Never trust an after screenshot taken without confirming the param in that same page load.
+1. `evaluate_script`: `new URL(location.href).searchParams.get('<name>')`.
+2. Missing or different: navigate to the same path with the param added, redo the step that lost it, and note "param dropped at <step>" in the evidence.
+3. Never trust an "after" screenshot unless the param was confirmed on that page load. (Not needed with Typortal.)
 
-## 5. Evidence
+## Evidence
 
-Per check: the before and after screenshots, the assertion result, console/network findings. Save screenshots in a temporary directory outside the repo and name them `<n>-<check>-before.png` / `-after.png`.
-
-Images cannot be attached to a PR description from the CLI. Until the user picks an upload route, list the screenshot paths in the report, describe each pair in one line (what differs), and say the images are local. Do not commit them to the repo.
+Save screenshots and videos in a temporary directory outside the repo, named `<n>-<check>-before.png` / `-after.png`. In the report reference them with absolute paths as `![before: <what>](/abs/path/1-x-before.png)`: `set_pr_section.py` uploads them with `gh pr edit --attach` and GitHub rewrites the links, so they render in the PR's Validation section. Put each before/after pair in a two-column table row with a one-line description of what differs. Never commit images to the repo.

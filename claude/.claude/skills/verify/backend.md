@@ -23,7 +23,7 @@ The runner reads the last `data:` line of the streamed reply. Tool names carry a
 
 ## flag
 
-Run the checks it modifies twice. Off first, then on. On an ephemeral env this means changing the flag for the test account (ask the user how, if the repo's docs do not say); locally, set it as the repo documents. Report both results side by side.
+Run the checks it modifies twice: flag off first, then on. **Local:** set the flag as the repo documents. **Ephemeral:** flags are not set by this skill yet: ask the user (needs the user) to set the flag for the test account, say which flag and value, and continue when they confirm; repeat for the other value. Client-side flags can also be overridden in the Typortal Chrome extension (see `frontend.md`); server-side ones cannot. Report both results side by side.
 
 ## consumer: events, jobs, queues (local)
 

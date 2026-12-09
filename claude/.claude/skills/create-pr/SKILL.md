@@ -1,0 +1,51 @@
+---
+name: create-pr
+description: Create a draft GitHub Pull Request from the current local changes with a concise, template-based description that helps reviewers understand what changed at a glance. Works with or without a ticket tracker.
+---
+
+## Skill: Create a PR from Current Changes
+
+### When to use
+Use when you need to open a **draft GitHub PR** from the current branch changes.
+
+### Rules
+- Always create the PR in **draft** mode first.
+- Base branch is **main** unless specified otherwise.
+- **Must use GitHub MCP** to create the PR (`mcp__github__create_pull_request`).
+- PR description must **only** follow the template below.
+- **Do NOT include** anything about test cases or the purpose/why.
+
+### Workflow
+1. **Check git status** to ensure changes exist and are ready.
+2. **Ensure changes are committed**: if not, commit with a conventional commit message (use `--no-verify` if pre-commit hooks fail).
+3. **Push the branch** to the remote if not already pushed.
+4. **Get repository info** with `git remote -v` for the exact owner and repo (mind the capitalisation, "Typeform" not "typeform").
+5. **Ticket key (optional).** Look for a key in the branch name (pattern `[A-Z]+-\d+`, e.g. `TU-1234`).
+   - Found: use it. Its link is `https://<tracker.site>/browse/<KEY>` where `tracker.site` comes from `~/.claude/machine.json` (jq `.tracker.site`). If there is no tracker site, show the key without a link.
+   - Not found, and the repo owner is `Typeform`: use `NOJIRA-123` (that organisation's convention).
+   - Not found anywhere else: **no ticket**. Omit the ticket line and the scope.
+6. **Title** in conventional commit format: `<type>(<scope>): <short summary>` (`<type>`: feat|fix|docs|style|refactor|test|chore; `<scope>`: the ticket key; summary <= 50 chars). With no ticket: `<type>: <short summary>`.
+7. **Create it** with `mcp__github__create_pull_request`, exact owner/repo, `draft: true`, template-only description. If the repository has its own PR template (`.github/pull_request_template.md`), follow that template instead.
+
+### PR Description Template
+```md
+Jira ticket: [<KEY>](<link>)          <- only when there is a ticket
+
+# Summary
+Brief overview of what this PR accomplishes
+
+<details>
+
+  <summary>Detailed Changes</summary>
+
+  Detailed list of modifications, new features, or fixes. If the changes are not major, you can summarize them in a few sentences.
+
+</details>
+```
+
+### Common Issues & Solutions
+- **"No commits between main and branch"**: commit the changes first.
+- **"Validation Failed [head: invalid]"**: the branch must be pushed first.
+- **Pre-commit hooks failing**: `git commit --no-verify`.
+- **Wrong repository owner**: check the exact capitalisation in `git remote -v`.
+- **MCP vs git commands**: create the PR with the MCP tool, never `gh pr create`.
