@@ -11,7 +11,7 @@ Use when you need to open a **draft GitHub PR** from the current branch changes.
 ### Rules
 - Always create the PR in **draft** mode first.
 - Base branch is **main** unless specified otherwise.
-- **Must use GitHub MCP** to create the PR (`mcp__github__create_pull_request`).
+- Create the PR with the GitHub MCP (`mcp__github__create_pull_request`) when this machine has it. Without the MCP, use `gh pr create --draft --base <base> --title <title> --body-file <file>`. The result must be identical either way.
 - PR description must **only** follow the template below.
 - **Do NOT include** anything about test cases or the purpose/why.
 
@@ -25,7 +25,7 @@ Use when you need to open a **draft GitHub PR** from the current branch changes.
    - Not found, and the repo owner is `Typeform`: use `NOJIRA-123` (that organisation's convention).
    - Not found anywhere else: **no ticket**. Omit the ticket line and the scope.
 6. **Title** in conventional commit format: `<type>(<scope>): <short summary>` (`<type>`: feat|fix|docs|style|refactor|test|chore; `<scope>`: the ticket key; summary <= 50 chars). With no ticket: `<type>: <short summary>`.
-7. **Create it** with `mcp__github__create_pull_request`, exact owner/repo, `draft: true`, template-only description. If the repository has its own PR template (`.github/pull_request_template.md`), follow that template instead.
+7. **Create it** (MCP, or the `gh` fallback above): exact owner/repo, draft, template-only description. If the repository has its own PR template (`.github/pull_request_template.md`), follow that template instead.
 
 ### PR Description Template
 ```md
@@ -48,4 +48,4 @@ Brief overview of what this PR accomplishes
 - **"Validation Failed [head: invalid]"**: the branch must be pushed first.
 - **Pre-commit hooks failing**: `git commit --no-verify`.
 - **Wrong repository owner**: check the exact capitalisation in `git remote -v`.
-- **MCP vs git commands**: create the PR with the MCP tool, never `gh pr create`.
+- **No GitHub MCP on this machine**: use the `gh` fallback from the Rules; do not skip the template.
