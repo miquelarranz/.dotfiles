@@ -11,3 +11,5 @@ gitleaks      # secret scanner, run before pushing
 wl-clipboard  # wl-copy: research-viewer copies diagrams to the clipboard (Wayland)
 xclip         # same, on X11
 plantuml      # research-viewer renders ```plantuml blocks
+ffmpeg        # the verify skill converts browser recordings to H.264 for PRs
+# Not installed by this file: Google Chrome or Chromium (the verify skill drives it) and Node 22+.

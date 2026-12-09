@@ -98,6 +98,14 @@ if [ ! -e "$HOME/.claude/machine.json" ]; then
   echo "NOTE: edit ~/.claude/machine.json: research_dir and tracker (see claude/.claude/skills/orchestrate/trackers.md)."
 fi
 
+# 5c. Browser tools for the verify skill: the chrome-devtools MCP attaches to the agent's own Chrome (port 9222).
+#     Only registered when missing; an existing registration is never changed (the doctor says if it is wrong).
+if command -v claude >/dev/null 2>&1 && ! claude mcp get chrome-devtools >/dev/null 2>&1; then
+  claude mcp add chrome-devtools -s user -- npx chrome-devtools-mcp@latest --browser-url=http://127.0.0.1:9222 >/dev/null \
+    && echo "Registered the chrome-devtools MCP (it attaches to the agent Chrome on port 9222)."
+fi
+echo "NOTE: run ~/.claude/skills/verify/scripts/doctor.sh to see what the verify skill still needs here (README, 'Verifying changes')."
+
 # 6. Login shell
 if [ "$(basename "${SHELL:-}")" != "zsh" ]; then
   echo "NOTE: your login shell is ${SHELL:-unknown}. Switch with:  chsh -s \"$(command -v zsh)\"  then log out and back in."

@@ -99,7 +99,12 @@ def session_argv(argv):
     env_file = os.path.expanduser(cfg.get("env_file") or "")
     if not env_file or not os.path.isfile(env_file):
         return argv
-    return ["zsh", "-c", '. "$0" >/dev/null 2>&1; exec "$@"', env_file] + argv
+    # After sourcing, point GH_TOKEN at gh's own login: a token exported in the rc file (GITHUB_TOKEN for private npm
+    # packages) would otherwise override it for `gh`, and it often lacks scopes such as read:org.
+    script = ('. "$0" >/dev/null 2>&1; '
+              't=$(env -u GH_TOKEN -u GITHUB_TOKEN gh auth token 2>/dev/null) && [ -n "$t" ] && export GH_TOKEN="$t"; '
+              'unset t; exec "$@"')
+    return ["zsh", "-c", script, env_file] + argv
 
 
 TRACKER = load_tracker()

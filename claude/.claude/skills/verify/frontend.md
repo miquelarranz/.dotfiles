@@ -75,6 +75,7 @@ For each `frontend` check:
    - You may use both for one check (stills for the states, a clip for the interaction). Do not record everything: a reviewer should not have to watch a video to see a text change.
    - Videos need `ffmpeg` (`which ffmpeg`). If it is missing, or the recording fails, use stills and say so in one line in the report's details ("video not recorded: ffmpeg missing"); this is not a not-verified item.
    - Keep clips short (the interaction only, about 30 seconds at most) and small: GitHub limits upload size, so check the file size and fall back to stills if the upload is refused.
+   - **Recording mechanics (tested):** call `screencast_start` with only the `pageId` and use the path it returns: the tool refuses `filePath`s outside its own folders. Start it before the first click, stop it right after the last step. The recording is AV1 at the full window size (2880 px wide), which not every player handles, so convert it before uploading: `ffmpeg -v error -y -i <in.mp4> -an -c:v libx264 -crf 28 -pix_fmt yuv420p -vf scale=1440:-2 -movflags +faststart <out.mp4>` (about 140 KB for 9 seconds).
 
 ## Keep the param alive
 
@@ -86,7 +87,7 @@ Some in-app redirects and navigations drop the query param, which silently turns
 
 ## Evidence
 
-Save screenshots and videos in a temporary directory outside the repo, named `<n>-<check>-before.png` / `-after.png`. In the report reference them with absolute paths as `![before: <what>](/abs/path/1-x-before.png)`: `set_pr_section.py` uploads them with `gh pr edit --attach` and GitHub rewrites the links, so they render in the PR's Validation section. Put each before/after pair in a two-column table row with a one-line description of what differs. Videos are referenced the same way (`![before: <what>](/abs/path/1-x-after.mp4)`) and uploaded by the same script; put them in the collapsed Details section, with stills in the main table. Never commit images or videos to the repo.
+Save screenshots and videos in a temporary directory outside the repo, named `<n>-<check>-before.png` / `-after.png`. In the report reference them with absolute paths as `![before: <what>](/abs/path/1-x-before.png)`: `set_pr_section.py` uploads them with `gh pr edit --attach` and GitHub rewrites the links, so they render in the PR's Validation section. Put each before/after pair in a two-column table row with a one-line description of what differs. A video is the main evidence for an interaction, so keep it **visible**: put it right under the before/after table, not in the collapsed Details. Reference it as `**Recording** (<what it shows>):` followed by `![recording: <what>](/abs/path/out.mp4)` on its own line; `set_pr_section.py` uploads it and puts the uploaded URL on its own line, which is what makes GitHub show an inline player. Never commit images or videos to the repo.
 
 ## One-time setup (per machine)
 

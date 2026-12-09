@@ -1,4 +1,16 @@
 {
   "research_dir": "~/Desktop/Vault/Research",
-  "tracker": { "skill": "tracker-none" }
+  "tracker": {
+    "skill": "tracker-none"
+  },
+  "verify": {
+    "backends": [
+      "local"
+    ],
+    "frontend": {
+      "mode": "param",
+      "login": "none"
+    }
+  },
+  "orchestrate": {}
 }
