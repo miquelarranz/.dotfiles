@@ -55,9 +55,16 @@ The browser tools drive a **dedicated Chrome** (own profile `~/.cache/agent-chro
 
 Apps that need no login (a local app, a public page) skip it whatever the setting. Typortal is installed once in that Chrome (see "One-time setup" below).
 
-### 5. Feature flags (needs the user, for now)
+### 5. Feature flags
 
-Client-side flags are overridden in Typortal's popup (Feature flag overrides: pick the flag, choose true/false, reload). Server-side flags cannot be overridden there. Under this skill: when a check needs a flag off and on, ask the user to set it (say which flag and value) and carry on once they confirm; do it for off, then for on.
+Most flags only change the client, so override them in Typortal (same popup page as the service overrides, see above) instead of asking the user:
+
+1. In the popup, under **Feature flag overrides**, click **Add override**, then **Select flag name** and type the flag in **Search flags…**. The list is the flags the app loaded, so open the app page first (the flag may be missing otherwise).
+2. Pick the flag, turn on **Enable flag override**, open **Select value** and choose the value (`true`/`false` or the variant). Reload the app page.
+3. Run the check twice: flag off (or control), then on (or the variant). Screenshot both and put them side by side in the evidence.
+4. Clean up with **Remove flag** or **Clear all**, and confirm `chrome.storage.local.get(null)` has no override left.
+
+Typortal patches the flag responses the browser receives, so it cannot change a flag that the **server** evaluates (a backend that reads LaunchDarkly itself). Decide which kind it is from the diff: if the flag is read only in frontend code, use Typortal; if a backend service reads it, or you are not sure, it is **needs_user**: say which flag, which value and for which account, and continue when the user confirms. Never skip a flagged check silently.
 
 ### 6. VPN and reachability
 

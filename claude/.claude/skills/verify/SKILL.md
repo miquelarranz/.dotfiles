@@ -43,7 +43,7 @@ Read `verify` in `~/.claude/machine.json` (no file or key: only `local`):
 | `api` `mcp` | `ephemeral` if available and the repo has a service chart, else `local` | `backend.md` |
 | `consumer` | `local` | `backend.md` |
 | `migration` | `local` only, never on an ephemeral env (it runs on shared staging databases) | `backend.md` |
-| `flag` | same backend as the check it modifies, run once off and once on. On ephemeral the user sets the flag (see `backend.md`) | `backend.md` |
+| `flag` | same backend as the check it modifies, run once off and once on. client-side flags via Typortal, server-side ones the user sets (see `frontend.md` §5 and `backend.md`) | `backend.md` |
 | `frontend` | `ephemeral` (Typeform admin apps: the PR's preview build on the env's admin URL) or `local` (anything else: run from the branch, no hash) | `frontend.md` |
 
 A check whose backend this machine lacks is **not verified**, never skipped quietly. Library and infra changes have no strategy here: say "manual" for them.
