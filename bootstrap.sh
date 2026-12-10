@@ -26,16 +26,6 @@ case "$OS" in
       sudo apt-get update -qq
       sudo apt-get install -y "${missing[@]}"
     fi
-    # rtk is not packaged for apt: install the release binary into ~/.local/bin
-    if ! command -v rtk >/dev/null 2>&1 && [ ! -x "$HOME/.local/bin/rtk" ]; then
-      url="https://github.com/rtk-ai/rtk/releases/latest/download/rtk-$(uname -m)-unknown-linux-musl.tar.gz"
-      tmp="$(mktemp -d)"
-      curl -fsSL "$url" | tar -xz -C "$tmp"
-      mkdir -p "$HOME/.local/bin"
-      install -m 755 "$(find "$tmp" -type f -name rtk | head -1)" "$HOME/.local/bin/rtk"
-      rm -rf "$tmp"
-      echo "Installed rtk to ~/.local/bin"
-    fi
     command -v herdr-app >/dev/null 2>&1 || [ -x "$HOME/.local/bin/herdr-app" ] \
       || echo "NOTE: herdr-app not found. Install Herdr for Linux; its config is copied anyway." ;;
   *) echo "Unsupported OS: $OS" >&2; exit 1 ;;

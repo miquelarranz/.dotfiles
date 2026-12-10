@@ -9,13 +9,13 @@ git clone git@github.com:miquelarranz/.dotfiles.git ~/dotfiles
 ~/dotfiles/bootstrap.sh
 ```
 
-Works on macOS and on apt-based Linux (Ubuntu). `bootstrap.sh` installs the tools (`Brewfile` with Homebrew on macOS; `apt-packages.txt` with apt on Linux, plus the `rtk` release binary into `~/.local/bin`), links the packages, copies the Herdr config and creates empty `~/.zshrc.work` and `~/.gitconfig.local`. It never overwrites existing files: if something is in the way it stops and lists it.
+Works on macOS and on apt-based Linux (Ubuntu). `bootstrap.sh` installs the tools (`Brewfile` with Homebrew on macOS; `apt-packages.txt` with apt on Linux), links the packages, copies the Herdr config and creates empty `~/.zshrc.work` and `~/.gitconfig.local`. It never overwrites existing files: if something is in the way it stops and lists it.
 
 ## Packages
 
 | Package | How it is installed | Contents |
 |---|---|---|
-| `claude` | stow symlinks | `CLAUDE.md`, `RTK.md`, status line script, skills (`investigate`, `orchestrate`, tracker skills, ...), agents, hooks |
+| `claude` | stow symlinks | `CLAUDE.md`, status line script, skills (`investigate`, `orchestrate`, tracker skills, ...), agents, hooks |
 | `git` | stow symlinks | `.gitconfig` (identity comes from an untracked `~/.gitconfig.local`), global ignore |
 | `zsh` | stow symlinks | `.zshrc`, `.zprofile` (machine-specific and secret settings go in an untracked `~/.zshrc.work`) |
 | `ccstatusline` | stow symlinks | settings |

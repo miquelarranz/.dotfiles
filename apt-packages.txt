@@ -1,5 +1,4 @@
 # Linux (apt) counterpart of Brewfile. bootstrap.sh installs whatever is missing.
-# rtk is not in apt: bootstrap.sh installs its release binary into ~/.local/bin.
 stow          # symlink manager for the packages in this repo
 zsh           # login shell (.zshrc uses oh-my-zsh)
 git
