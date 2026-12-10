@@ -47,31 +47,26 @@ Blocked by: none   Blocks: T3 (<why>)
 (`path/to/file.go:Func`), API/schema/contract changes, rollout/flag notes.
 Link the relevant part of the source.>
 
+**Changes**
+- <the concrete changes this ticket makes: endpoint, field, table, component, flag, event...>
+
 **Acceptance criteria**
-- [ ] ...specific, verifiable behaviours for this ticket...
-- [ ] Linter passes (`make lint` / repo equivalent)
-- [ ] Tests added/updated and passing (`make test` / repo equivalent), including tests that cover the new code introduced by this ticket
-- [ ] (Frontend only) Manually validated by the assignee: <the concrete flow/states to check in the browser>
-- [ ] Happy path and failure paths covered (errors, invalid input, edge cases): <the concrete ones for this ticket>
-- [ ] (If flagged) Tested with the feature flag off and on
-- [ ] (If it has a migration) Migration run locally, no issues
-- [ ] (Backend only, if this machine has the `engineering:ephemeral-envs` skill) Tested on an ephemeral env (`tf env dev`, or `tf env deploy` with the PR's `dev-<hash>` image): <the concrete scenario to verify>
+- [ ] <one observable behaviour per line, with concrete values where the source gives them>
+- [ ] <failure and edge behaviour, one per line>
 ```
 
 ### Open questions / assumptions
 - ...
 ```
 
-## Acceptance criteria rules
+## Ticket content rules
 
-- Every ticket: ticket-specific, verifiable criteria first, then the standard ones.
-- **Standard on every ticket**: linter passes; tests added/updated and passing. Use the repo's real commands (check the Makefile / `package.json`; for frontend tickets say lint + typecheck + tests).
-- **Backend tickets additionally**: where the `engineering:ephemeral-envs` skill exists, tested on an ephemeral environment, with the concrete scenario to exercise spelled out, not just "tested on ephemeral"; elsewhere, tested against a running instance with the concrete scenario spelled out. Use the term "Backend" for any ticket deployed via service-charts.
-- **Frontend tickets additionally**: manual validation of the change by whoever executes the ticket (also when they work with agents; an agent's passing tests don't replace it). Spell out the flows and states to check (happy path, empty/error/loading states, permissions, responsive/a11y basics where relevant). This is a requirement written into the ticket, not a step the skill performs.
-- **Failure paths on every ticket**: not just the happy path. Name the concrete errors, invalid inputs and corner cases for that ticket. Keep this domain-generic.
-- **Feature flag (conditional)**: if the ticket adds, changes or is gated by a feature flag, require testing with the flag off and on.
-- **Migration (conditional)**: if the ticket includes a DB migration, require running it locally and checking for issues.
-- **New code needs new tests**, not just a green existing suite: say which behaviours the new tests must cover.
+- **Lint, tests and build are assumed** on every ticket: never list them. A specific behaviour that new tests must cover is written as behaviour.
+- **Changes** lists what the ticket changes, concretely, so a reviewer can diff it against the PR.
+- **Acceptance criteria** are observable behaviours, written from the outside (what a caller, a user or the next system sees), not implementation steps. Concrete where the source supports it ("returns 409 when the consent already exists"), abstract enough that whoever builds and verifies the ticket can choose how to test it. Do not prescribe test tools, environments or test types.
+- Cover failure paths, not only the happy one: errors, invalid input, authorization, empty and missing data.
+- If the ticket is behind a feature flag, say what happens with it off and on. If it migrates data, say what must hold for existing data. For UI, say what the user sees in each state (empty, error, loading, no permission).
+- Use "Backend" for any ticket deployed via service-charts.
 - Don't invent criteria the source doesn't support; put doubts in Open questions.
 
 ## Don't

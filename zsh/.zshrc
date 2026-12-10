@@ -121,7 +121,7 @@ export PATH="$BUN_INSTALL/bin:$PATH"
 # Python
 alias python='python3'
 
-# Claude Code, rtk and other user-installed binaries
+# Claude Code and other user-installed binaries
 export PATH="$HOME/.local/bin:$PATH"
 
 ### MANAGED BY RANCHER DESKTOP START (DO NOT EDIT)

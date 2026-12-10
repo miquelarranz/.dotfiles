@@ -26,16 +26,6 @@ case "$OS" in
       sudo apt-get update -qq
       sudo apt-get install -y "${missing[@]}"
     fi
-    # rtk is not packaged for apt: install the release binary into ~/.local/bin
-    if ! command -v rtk >/dev/null 2>&1 && [ ! -x "$HOME/.local/bin/rtk" ]; then
-      url="https://github.com/rtk-ai/rtk/releases/latest/download/rtk-$(uname -m)-unknown-linux-musl.tar.gz"
-      tmp="$(mktemp -d)"
-      curl -fsSL "$url" | tar -xz -C "$tmp"
-      mkdir -p "$HOME/.local/bin"
-      install -m 755 "$(find "$tmp" -type f -name rtk | head -1)" "$HOME/.local/bin/rtk"
-      rm -rf "$tmp"
-      echo "Installed rtk to ~/.local/bin"
-    fi
     command -v herdr-app >/dev/null 2>&1 || [ -x "$HOME/.local/bin/herdr-app" ] \
       || echo "NOTE: herdr-app not found. Install Herdr for Linux; its config is copied anyway." ;;
   *) echo "Unsupported OS: $OS" >&2; exit 1 ;;
@@ -97,6 +87,14 @@ if [ ! -e "$HOME/.claude/machine.json" ]; then
   cp "$REPO/docs/machine.example.json" "$HOME/.claude/machine.json"
   echo "NOTE: edit ~/.claude/machine.json: research_dir and tracker (see claude/.claude/skills/orchestrate/trackers.md)."
 fi
+
+# 5c. Browser tools for the verify skill: the chrome-devtools MCP attaches to the agent's own Chrome (port 9222).
+#     Only registered when missing; an existing registration is never changed (the doctor says if it is wrong).
+if command -v claude >/dev/null 2>&1 && ! claude mcp get chrome-devtools >/dev/null 2>&1; then
+  claude mcp add chrome-devtools -s user -- npx chrome-devtools-mcp@latest --browser-url=http://127.0.0.1:9222 --categoryExtensions >/dev/null \
+    && echo "Registered the chrome-devtools MCP (it attaches to the agent Chrome on port 9222)."
+fi
+echo "NOTE: run ~/.claude/skills/verify/scripts/doctor.sh to see what the verify skill still needs here (README, 'Verifying changes')."
 
 # 6. Login shell
 if [ "$(basename "${SHELL:-}")" != "zsh" ]; then

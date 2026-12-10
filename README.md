@@ -9,13 +9,13 @@ git clone git@github.com:miquelarranz/.dotfiles.git ~/dotfiles
 ~/dotfiles/bootstrap.sh
 ```
 
-Works on macOS and on apt-based Linux (Ubuntu). `bootstrap.sh` installs the tools (`Brewfile` with Homebrew on macOS; `apt-packages.txt` with apt on Linux, plus the `rtk` release binary into `~/.local/bin`), links the packages, copies the Herdr config and creates empty `~/.zshrc.work` and `~/.gitconfig.local`. It never overwrites existing files: if something is in the way it stops and lists it.
+Works on macOS and on apt-based Linux (Ubuntu). `bootstrap.sh` installs the tools (`Brewfile` with Homebrew on macOS; `apt-packages.txt` with apt on Linux), links the packages, copies the Herdr config and creates empty `~/.zshrc.work` and `~/.gitconfig.local`. It never overwrites existing files: if something is in the way it stops and lists it.
 
 ## Packages
 
 | Package | How it is installed | Contents |
 |---|---|---|
-| `claude` | stow symlinks | `CLAUDE.md`, `RTK.md`, status line script, skills (`investigate`, `orchestrate`, tracker skills, ...), agents, hooks |
+| `claude` | stow symlinks | `CLAUDE.md`, status line script, skills (`investigate`, `orchestrate`, tracker skills, ...), agents, hooks |
 | `git` | stow symlinks | `.gitconfig` (identity comes from an untracked `~/.gitconfig.local`), global ignore |
 | `zsh` | stow symlinks | `.zshrc`, `.zprofile` (machine-specific and secret settings go in an untracked `~/.zshrc.work`) |
 | `ccstatusline` | stow symlinks | settings |
@@ -24,6 +24,42 @@ Works on macOS and on apt-based Linux (Ubuntu). `bootstrap.sh` installs the tool
 Stow runs with `--no-folding` so tools that write into `~/.claude` don't pollute this repo.
 
 Herdr rewrites its own config files, so it is not symlinked. Save live changes into the repo with `./sync-herdr.sh`, review the diff, then commit and push. The script treats any mod, layout or theme that Herdr doesn't ship (it reads `herdr-app/installed.json`) as mine, so new ones are picked up automatically. Entries deleted live are only reported, never removed from the repo. Apply the repo to a machine with `./herdr/update-herdr.sh` (see Updating another machine); a first install does the same through `bootstrap.sh`. Keys are per OS: `herdr/.config/herdr-app/keys.json` is the macOS one (`cmd-…`); on Linux `cmd` means the Super key, which Toshy never sends (it maps Cmd shortcuts to `ctrl-shift-…` in terminal apps like Herdr), so Linux uses `herdr/linux/keys.json`. On Linux restore with `rsync -a --exclude herdr-app/keys.json herdr/.config/ ~/.config/ && cp herdr/linux/keys.json ~/.config/herdr-app/`. `sync-herdr.sh` saves the live keys to the right one.
+
+## Verifying changes (the `verify` skill)
+
+The orchestrator's validator proves a change works by running it: API and MCP calls, migrations and consumers locally or on an ephemeral env, and frontends in a real browser with before/after screenshots or a short video, written into the PR's `## Validation` section. Tickets only carry plain acceptance criteria; the validator turns them into checks. Check what a machine still needs with:
+
+```sh
+bash ~/.claude/skills/verify/scripts/doctor.sh
+```
+
+**Needs on the machine** (the doctor checks each one and says how to fix it)
+
+| What | Why | Installed by |
+|---|---|---|
+| Node 22+ | `login.mjs` (built-in WebSocket) and `npx chrome-devtools-mcp` | not managed here (fnm, nvm or brew) |
+| Google Chrome (or Chromium) | the browser tools drive a dedicated copy of it | not managed here |
+| `gh` recent enough for `gh pr edit --attach` | uploads screenshots and videos into the PR | `Brewfile` / `apt-packages.txt` |
+| `ffmpeg` | converts browser recordings to H.264 for the PR (optional: without it the validator uses screenshots) | `Brewfile` / `apt-packages.txt` |
+| `chrome-devtools` MCP registered with `--browser-url=http://127.0.0.1:9222` | the browser tools attach to the agent's own Chrome, never the everyday profile | `bootstrap.sh` (step 5c), only when missing |
+| `~/.claude/machine.json` with `verify` and `orchestrate` | what this machine can do (see below) | `bootstrap.sh` seeds it from `docs/machine.example.json` |
+| A token that can read private `@typeform` packages, exported as `GITHUB_TOKEN` in `~/.zshrc.work` | `pnpm install` in worktrees | by hand (untracked) |
+
+**One-time setup per machine** (Typeform admin frontends on an ephemeral env)
+
+1. `bash ~/.claude/skills/verify/scripts/agent-chrome.sh` starts the agent's Chrome: its own profile (`~/.cache/agent-chrome`) and debug port 9222. The profile persists (login session, extensions); it is not in this repo because it holds cookies, and it cannot move between machines.
+2. Typortal, once, in that Chrome: `gh release download -R Typeform/typortal-chrome-extension --pattern typortal.zip`, unzip it into a permanent folder (for example `~/.cache/agent-chrome-extensions/ext`), then `chrome://extensions` > Developer mode > Load unpacked. Chrome cannot load it from a script.
+3. The test account's login: add `TF_AGENT_EMAIL` and `TF_AGENT_PASSWORD` to `~/.local/state/orchestrate/credentials.json` by hand (a JSON object, mode 600). Also `ACCOUNT_ID` and `API_KEY` for backend checks. They are injected with `orch.py creds run`, so the model never sees them; do not paste them into a chat.
+4. `~/.claude/machine.json`: `verify`, and `orchestrate.env_file` pointing at the file that exports `GITHUB_TOKEN` (see the keys below). Re-run the doctor.
+
+On a machine with no ephemeral envs (the personal PC): `"verify": {"backends": ["local"], "frontend": {"login": "none"}}`. Local apps are run from the branch and compared with the base branch, with no hash.
+
+**If something fails**
+
+- `pnpm install` 403 in a session: the session has no `GITHUB_TOKEN`. Set `orchestrate.env_file`.
+- `gh pr edit` complains about `read:org`: a `GH_TOKEN` from a shell rc overrides gh's own login. The orchestrator's wrapper and `set_pr_section.py` already handle it; in your own shell use `env -u GH_TOKEN -u GITHUB_TOKEN gh ...`.
+- The browser shows "Sorry, something went wrong" with 503 or "Failed to fetch": the env's backend is not answering; check the VPN, then retry.
+- Login script says `LOGIN FAILED`: the stored credentials were rejected (expired?). Update them in `credentials.json`.
 
 ## Per-machine settings (`~/.claude/machine.json`)
 
@@ -51,6 +87,8 @@ No tracker (tasks from a plain list, nothing synced): `"tracker": { "skill": "tr
 
 - `research_dir`: where `/investigate` writes notes and the research panel reads them.
 - `tracker`: which ticket tracker `/orchestrate` (and "turn this doc into tickets") uses. `tracker-jira` (add `"site": "<company>.atlassian.net"`; claude.ai Atlassian connector), `tracker-linear` (Linear MCP: `claude mcp add --transport http --scope user linear https://mcp.linear.app/mcp`, then `/mcp` to log in), or `tracker-none` (plain task lists, no sync). The contract every tracker skill implements, and how to add one, is in `claude/.claude/skills/orchestrate/trackers.md`.
+- `verify`: how this machine proves a change works (the `verify` skill, used by the orchestrator's validator). `backends`: `["ephemeral", "local"]` on the work Mac, `["local"]` where there are no ephemeral envs. `frontend.mode`: `param` (select the PR build with `?<app>Version=<sha>`) or `typortal` (the Typortal extension in the agent Chrome selects it). `frontend.login`: `script` (log the test account in with `scripts/login.mjs`), `manual` (ask me) or `none` (no login needed, e.g. local apps). `notes`: optional path to a markdown file with this machine's quirks.
+- `orchestrate.env_file`: a file of `export` lines (for example `~/.zshrc.work`) that worker and validator sessions source first. Needed because sessions started by the orchestrator do not read shell rc files, so a `GITHUB_TOKEN` exported there (which `~/.npmrc` uses for private `@typeform` packages) would be missing and installs would fail with a 403. `gh` keeps using its own login.
 
 ### Examples
 

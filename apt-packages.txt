@@ -1,5 +1,4 @@
 # Linux (apt) counterpart of Brewfile. bootstrap.sh installs whatever is missing.
-# rtk is not in apt: bootstrap.sh installs its release binary into ~/.local/bin.
 stow          # symlink manager for the packages in this repo
 zsh           # login shell (.zshrc uses oh-my-zsh)
 git
@@ -11,3 +10,5 @@ gitleaks      # secret scanner, run before pushing
 wl-clipboard  # wl-copy: research-viewer copies diagrams to the clipboard (Wayland)
 xclip         # same, on X11
 plantuml      # research-viewer renders ```plantuml blocks
+ffmpeg        # the verify skill converts browser recordings to H.264 for PRs
+# Not installed by this file: Google Chrome or Chromium (the verify skill drives it) and Node 22+.

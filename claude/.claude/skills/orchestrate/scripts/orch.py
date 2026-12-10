@@ -87,6 +87,26 @@ def load_tracker():
     return {"skill": skill, **read(SKILLS_DIR / skill / "tracker.json"), **cfg}
 
 
+def session_argv(argv):
+    """Sessions started with `hc run` do not read the user's shell rc files, so tokens exported there (for example a
+    GITHUB_TOKEN that ~/.npmrc needs to install private packages) are missing. machine.json may name a file of
+    `export` lines: {"orchestrate": {"env_file": "~/.zshrc.work"}}. The session is then started through a shell that
+    sources it first, so the values never appear on a command line."""
+    try:
+        cfg = json.loads(MACHINE_FILE.read_text()).get("orchestrate") or {}
+    except (OSError, ValueError):
+        cfg = {}
+    env_file = os.path.expanduser(cfg.get("env_file") or "")
+    if not env_file or not os.path.isfile(env_file):
+        return argv
+    # After sourcing, point GH_TOKEN at gh's own login: a token exported in the rc file (GITHUB_TOKEN for private npm
+    # packages) would otherwise override it for `gh`, and it often lacks scopes such as read:org.
+    script = ('. "$0" >/dev/null 2>&1; '
+              't=$(env -u GH_TOKEN -u GITHUB_TOKEN gh auth token 2>/dev/null) && [ -n "$t" ] && export GH_TOKEN="$t"; '
+              'unset t; exec "$@"')
+    return ["zsh", "-c", script, env_file] + argv
+
+
 TRACKER = load_tracker()
 KEY_RE = re.compile(TRACKER.get("key_pattern") or r"^[A-Z][A-Z0-9]+-\d+$")
 NO_TICKET = ("NOTICKET-", "NOJIRA-")  # placeholder keys for work without a ticket: never synced
@@ -292,7 +312,7 @@ def hc_start(st, name, cwd, argv, tab_label, beside=None):
     """Start a terminal, show it as a tab (or as a second pane next to `beside`), wait until Claude is ready.
     Returns address."""
     cmd = ["hc", "run", "--bg", "--json", "--name", name, "--cwd", cwd,
-           "--outlive-parent", "--no-notify"] + argv
+           "--outlive-parent", "--no-notify"] + session_argv(argv)
     if DRY:
         print("DRY " + " ".join(cmd))
         return "tDRY"

@@ -5,7 +5,7 @@ Usage: set_pr_section.py <pr-number> <report.md> [--comment] [--keep-comments] [
 
 The report comes from run_scenarios.py and is wrapped in <!-- validation:start --> / <!-- validation:end -->.
 
-Default: a `## Validation` section in the PR description. It replaces the one from an earlier round and leaves the rest of the
+Default: a `## Validation` section in the PR description. Local images or videos the report references with an absolute path are uploaded with `gh pr edit --attach`. It replaces the one from an earlier round and leaves the rest of the
 description (the template, the ticket link) untouched. Validation comments that your account posted earlier (anything
 carrying the marker) are deleted, so the PR does not collect them. --keep-comments leaves them.
 --comment: instead keep exactly one validation comment, edited in place on every round (the description is not touched).
@@ -13,15 +13,23 @@ carrying the marker) are deleted, so the PR does not collect them. --keep-commen
 Run it inside the repo.
 """
 import json
+import os
+import re
 import subprocess
 import sys
 import tempfile
 
 START, END = "<!-- validation:start -->", "<!-- validation:end -->"
+IMAGE_REF = re.compile(r"!\[[^\]]*\]\(([^)\s]+\.(?:png|jpe?g|gif|webp|mp4|mov|webm))\)", re.I)
 
 
 def gh(*args):
-    r = subprocess.run(["gh", *args], capture_output=True, text=True)
+    # A GH_TOKEN/GITHUB_TOKEN exported by a shell rc often has fewer scopes than gh's own login (no read:org, which
+    # `gh pr edit` needs). Use gh's login first, and the environment's token only if that fails.
+    clean = {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN")}
+    r = subprocess.run(["gh", *args], capture_output=True, text=True, env=clean)
+    if r.returncode:
+        r = subprocess.run(["gh", *args], capture_output=True, text=True)
     if r.returncode:
         sys.exit(f"gh {' '.join(args[:3])} failed: {r.stderr.strip()}")
     return r.stdout
@@ -77,7 +85,26 @@ def main():
         return
     with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as f:
         f.write(new)
-    gh("pr", "edit", pr, "--body-file", f.name)
+    # Local images/videos referenced in the report (![alt](/abs/path.png)) are uploaded by gh and the reference is rewritten.
+    attach = []
+    for m in IMAGE_REF.finditer(section):
+        if os.path.isfile(os.path.expanduser(m.group(1))):
+            attach += ["--attach", os.path.expanduser(m.group(1))]
+    gh("pr", "edit", pr, "--body-file", f.name, *attach)
+    # GitHub plays an uploaded video inline only when its URL is on a line of its own, but gh rewrites a video
+    # reference into a markdown link. Put each uploaded video URL on its own line.
+    videos = [m for m in IMAGE_REF.finditer(section)
+              if m.group(1).lower().endswith((".mp4", ".mov", ".webm")) and os.path.isfile(os.path.expanduser(m.group(1)))]
+    if videos:
+        body = fixed = gh("pr", "view", pr, "--json", "body", "-q", ".body")
+        for v in videos:
+            alt = re.escape(re.match(r"!\[([^\]]*)\]", v.group(0)).group(1))
+            fixed = re.sub(r"!?\[" + alt + r"\]\((https://github\.com/user-attachments/[^)\s]+)\)",
+                           lambda m: "\n\n" + m.group(1) + "\n\n", fixed)
+        if fixed != body:
+            with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as g:
+                g.write(fixed)
+            gh("pr", "edit", pr, "--body-file", g.name)
     removed = 0
     if "--keep-comments" not in flags:
         for c in mine:
