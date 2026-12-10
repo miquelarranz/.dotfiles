@@ -35,6 +35,14 @@ The path depends on the app. Find it in the shell's routes: `app-shell/packages/
 - **Query param** (default): append `?<name>Version=<sha>` to the URL. Easy to lose, see "Keep the param alive".
 - **Typortal** (`verify.frontend.mode: "typortal"` in machine.json): the Chrome extension (Typeform/typortal-chrome-extension), installed in the agent's Chrome, redirects a service to a published version, set in its popup (Service overrides: pick the service, **Ver**, paste the hash) so nothing is lost on redirects.
 
+  Driving it with the browser tools (tested; needs the MCP started with `--categoryExtensions`):
+  1. `new_page` on `chrome-extension://nbmgglcblbjjbicjedijjclmdnjpbgfi/dist/popup/popup.html` (id from `list_extensions` if it differs). Work in that page, not in the toolbar popup.
+  2. `take_snapshot`; click **Select service**, click the service (for example `workflows`), click **Ver**.
+  3. `fill` the **Version** textbox with the hash, then **click it and `type_text` the hash again with `submitKey: Enter`**. Enter is what saves; filling alone does not. Confirm it stuck with `evaluate_script` on the popup: `chrome.storage.local.get(null)` shows `{<service>: {enabled: true, version: <hash>}}`.
+  4. Navigate the app page to the plain URL (no query param). Reload after changing an override.
+  5. When done, click **Delete redirect** in the popup so the override does not leak into the next run; check `chrome.declarativeNetRequest.getDynamicRules()` is empty.
+  The override applies to the whole Chrome profile, so clear it before any "before" capture.
+
 ### 4. The agent's browser and login
 
 The browser tools drive a **dedicated Chrome** (own profile `~/.cache/agent-chrome`, debug port 9222), never your everyday profile. The chrome-devtools MCP is configured with `--browser-url=http://127.0.0.1:9222`, so that Chrome must be running: start it first with `bash ~/.claude/skills/verify/scripts/agent-chrome.sh` (safe to repeat). The profile persists, so the login session and the Typortal extension stay between runs.

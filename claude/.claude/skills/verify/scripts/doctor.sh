@@ -35,8 +35,8 @@ fi
 echo "Claude setup"
 mcp=$(claude mcp get chrome-devtools 2>/dev/null)
 if echo "$mcp" | grep -q -- "--browser-url=http://127.0.0.1:$PORT"; then ok "chrome-devtools MCP attaches to the agent Chrome (port $PORT)"
-elif [ -n "$mcp" ]; then bad "chrome-devtools MCP is registered without --browser-url" "claude mcp remove chrome-devtools -s user && claude mcp add chrome-devtools -s user -- npx chrome-devtools-mcp@latest --browser-url=http://127.0.0.1:$PORT   (then /mcp to reconnect)"
-else bad "chrome-devtools MCP not registered" "claude mcp add chrome-devtools -s user -- npx chrome-devtools-mcp@latest --browser-url=http://127.0.0.1:$PORT"; fi
+elif [ -n "$mcp" ]; then bad "chrome-devtools MCP is registered without --browser-url" "claude mcp remove chrome-devtools -s user && claude mcp add chrome-devtools -s user -- npx chrome-devtools-mcp@latest --browser-url=http://127.0.0.1:$PORT --categoryExtensions   (then /mcp to reconnect)"
+else bad "chrome-devtools MCP not registered" "claude mcp add chrome-devtools -s user -- npx chrome-devtools-mcp@latest --browser-url=http://127.0.0.1:$PORT --categoryExtensions"; fi
 if [ -f "$MACHINE" ]; then ok "~/.claude/machine.json"; else bad "~/.claude/machine.json missing" "cp ~/dotfiles/docs/machine.example.json ~/.claude/machine.json and edit it"; fi
 backends=$(cfg verify.backends); [ -n "$backends" ] && ok "verify.backends = $backends" || warn "verify.backends not set: only local verification" "add \"verify\": {\"backends\": [\"ephemeral\", \"local\"]} to machine.json"
 login=$(cfg verify.frontend.login); login="${login:-none}"; ok "verify.frontend.login = $login"
