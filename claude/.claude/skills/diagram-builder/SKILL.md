@@ -5,7 +5,7 @@ description: Build diagrams (component, sequence, flow/activity) in the user's h
 
 # Skill: Diagram builder
 
-Output is PlantUML for now; the skill is named generically so another renderer can be added later. Style extracted from the user's own diagrams. D2 and Mermaid were tried for grid alignment and dropped: PlantUML is simpler and renders in the user's notes viewer.
+Output is PlantUML for now; the skill is named generically so another renderer can be added later. Style extracted from the user's own diagrams. PlantUML renders in the user's notes viewer.
 
 Turn a high-level description into a small, abstract PlantUML diagram that follows the user's style, so they only tweak details.
 
@@ -103,7 +103,7 @@ Follow the user's usual pattern for a system with several flows: one `overview.p
 1. Restate in one line what the diagram answers and the type chosen. If too vague to pick 4 to 8 nodes, ask one question, otherwise draft.
 2. List nodes and edges, then cut everything not needed to answer the one question.
 3. Write the `.puml` following the rules above.
-4. **Render to check** (PlantUML fails silently on layout): `plantuml -tpng -o <scratchpad dir> <file>.puml`, Read the PNG, fix syntax errors, tangled edges, crossings. If `plantuml` is missing (`/opt/homebrew/bin/plantuml` on the Mac), say so and deliver unrendered.
+4. **Render to check** (PlantUML fails silently on layout): `plantuml -tpng -o <scratchpad dir> <file>.puml`, Read the PNG, fix syntax errors, tangled edges, crossings. If `plantuml` is not on the PATH, say so and deliver unrendered.
 5. Hand back the file path, PNG path, and 1 to 3 lines on what you left out on purpose. Do not paste the source unless asked.
 
 ## Don'ts

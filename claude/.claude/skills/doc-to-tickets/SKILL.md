@@ -11,7 +11,7 @@ Output: a **proposal only**. Nothing is created in the tracker until the user ex
 
 ## Defaults
 
-- Tracker: `tracker.skill` in `~/.claude/machine.json` (`tracker-jira`, `tracker-linear` or `tracker-none`; no file means `tracker-none`). Its **create** section says how tickets, project, team, project and dependencies are made on that tracker. Team and project come from `tracker.team` / `tracker.project` in the same file; never hard-code them.
+- Tracker: `tracker.skill` in `~/.claude/machine.json` (`tracker-jira`, `tracker-linear` or `tracker-none`; no file means `tracker-none`). Its **create** section says how the project, tickets, team and dependencies are made on that tracker. Team and project come from `tracker.team` / `tracker.project` in the same file; never hard-code them.
 - Source tools: whatever reads the source on this machine (Notion MCP `notion-fetch`, Confluence through the tracker skill's lookup, or a file). Load deferred tools with ToolSearch.
 - `tracker-none` (or a tracker whose **create** is unavailable): stop after the proposal; the user files the tickets by hand.
 

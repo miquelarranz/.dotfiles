@@ -17,7 +17,7 @@ Use when you need to open a **draft GitHub PR** from the current branch changes.
 
 ### Workflow
 1. **Check git status** to ensure changes exist and are ready.
-2. **Ensure changes are committed**: if not, commit with a conventional commit message (use `--no-verify` if pre-commit hooks fail).
+2. **Ensure changes are committed**: if not, commit with a conventional commit message. If a pre-commit hook fails, fix what it reports and commit again; never bypass hooks with `--no-verify`.
 3. **Push the branch** to the remote if not already pushed.
 4. **Get repository info** with `git remote -v` for the exact owner and repo (mind the capitalisation, "Typeform" not "typeform").
 5. **Ticket key (optional).** Look for a key in the branch name (pattern `[A-Z]+-\d+`, e.g. `TU-1234`).
@@ -46,6 +46,6 @@ Brief overview of what this PR accomplishes
 ### Common Issues & Solutions
 - **"No commits between main and branch"**: commit the changes first.
 - **"Validation Failed [head: invalid]"**: the branch must be pushed first.
-- **Pre-commit hooks failing**: `git commit --no-verify`.
+- **Pre-commit hooks failing**: fix what the hook reports and commit again. Do not use `--no-verify`.
 - **Wrong repository owner**: check the exact capitalisation in `git remote -v`.
 - **No GitHub MCP on this machine**: use the `gh` fallback from the Rules; do not skip the template.

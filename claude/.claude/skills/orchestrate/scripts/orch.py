@@ -479,7 +479,7 @@ def launch_validator(st, t, out=None, extra=""):
     existing = f" A PR already exists ({t['prs']}): do not open another, just report." if t.get("prs") else ""
     hc_send(name, f"{ticket_block(t)}\n\nBranch: {t['branch']}  Base: origin/{t['base']}\n"
                   f"Worker terminal: {worker}   Your terminal: {name}   Round: {t['round']}/{MAX_ROUNDS}.{existing}\n"
-                  f"{extra.strip()}\nEphemeral-env validation of backend changes: {'ON' if ephemeral_on(st) else 'OFF (skip that stage, list manual steps in the PR comment instead)'}.\nStart now.")
+                  f"{extra.strip()}\nEphemeral-env validation of backend changes: {'ON' if ephemeral_on(st) else 'OFF (skip that stage, list the manual steps on the **Not verified:** line of the Validation section in the PR description instead)'}.\nStart now.")
 
 
 SIGNAL = "python3 ~/.claude/skills/orchestrate/scripts/orch.py signal impl_done"

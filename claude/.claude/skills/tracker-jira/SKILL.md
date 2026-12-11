@@ -41,6 +41,6 @@ A failed transition never stops the run.
 Input: an approved proposal (`doc-to-tickets` shows it and waits for the user's explicit OK to create; never create before that). Nothing is created, edited, linked or transitioned in Jira without that approval.
 
 1. **Project and team.** Project key: `tracker.project` in `~/.claude/machine.json`, else the user's, else the project of recent tickets of the team (`searchJiraIssuesUsingJql`, e.g. `team = "<team>" ORDER BY created DESC`); if still unknown, ask. Team: `tracker.team` (set on the epic and on every ticket); if absent, leave it unset. Do not assign tickets to individuals.
-2. Create the epic, then each ticket under it (`createJiraIssue`, parent = epic; load the create metadata with `getJiraProjectIssueTypesMetadata` / `getJiraIssueTypeMetaWithFields` if a field is rejected), parents first.
-3. Dependencies: `getIssueLinkTypes`, then `createIssueLink` with the "Blocks" type.
+2. Create the epic, then each ticket under it (`createJiraIssue`, parent = epic, parents first). If a field is rejected, load the create metadata: `discover` ("issue type fields for a project"), then `executeRead`.
+3. Dependencies: `discover` ("issue link types", "create issue link"), then `executeRead` / `executeWrite`, with the "Blocks" type.
 4. Reply with a table of the new keys and URLs. If a field (team, parent) could not be set, say so; never drop it silently. The first Atlassian call in a session must be followed by the V1-endpoint deprecation notice from the MCP instructions, if they carry one.
