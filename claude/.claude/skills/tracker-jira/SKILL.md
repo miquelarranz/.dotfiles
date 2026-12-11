@@ -28,6 +28,7 @@ Input: `{key, to, assign}`; `to` is `in_progress`, `in_review` or `done`.
    - `in_progress` → "In Progress"
    - `in_review` → "In Review", else "Code Review"
    - `done` → "Done"
+   Before done: if `tracker.done_fields` is set in `~/.claude/machine.json`, apply it with `editJiraIssue` (fields: `<done_fields>`) and read the ticket back to confirm (edit responses do not echo custom fields). If Done is not offered from the current status, go through In Review first.
    Then `transitionJiraIssue({ cloudId, issueIdOrKey, transitionId })`. If no transition leads there (the workflow may not offer it from the current status), do not guess a different one.
 5. **Record the result** so the engine stops asking:
    - success or already there: `python3 ~/.claude/skills/orchestrate/scripts/orch.py set-ticket <KEY> <to>`
