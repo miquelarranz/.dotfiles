@@ -31,4 +31,5 @@ A message starting `[orchestrator] Claude's CI review left feedback` lists the n
 - Open or merge a PR, or mark one ready (the validator opens the PR; you may edit its description for a review note).
 - Use plain `git push --force` / `-f` (only `--force-with-lease`, see `rebase-and-push`).
 - Touch other worktrees or the main checkout.
+- Symlink or copy `node_modules`, generated files or anything else from another checkout into your worktree: install or generate inside it. Anything outside the worktree triggers a permission prompt nobody answers.
 - Ask the human anything. If the task cannot be done at all without information you do not have, run `python3 ~/.claude/skills/orchestrate/scripts/orch.py signal blocked`, explain in one paragraph, and stop.
