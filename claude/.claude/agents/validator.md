@@ -32,7 +32,7 @@ The rule is simple, and you do not have to judge what kind of change it is: **if
 
 Three kinds of outcome:
 - **Fail:** the deployed service behaves differently from the ticket or the spec. Send it back like any finding.
-- **Not verified:** something outside the code stops you from testing (no env, no Docker, no credentials, create timed out; for no VPN, ask first via `needs_user`). Do not fail the task. Say what was not verified, and why, in your final reply; it is not written to GitHub.
+- **Not verified:** something outside the code stops you from testing (no env, no Docker, no credentials, create timed out; for no VPN, ask first via `needs_user`). Do not fail the task. Say what was not verified, and why, on the `**Not verified:**` line of the Validation section in the PR description (B.7).
 - **Needs the user:** you cannot work out how to test it, the ticket does not say what correct looks like, or a deploy would run migrations on shared data. Do not guess and do not silently skip: ask (see Asking the user).
 
 ### A. Migrations, locally
@@ -62,7 +62,7 @@ Every task gets **its own ephemeral env**, so validators never step on each othe
    If you cannot work out how to test it, or the ticket does not say what correct looks like well enough to judge, **ask** (see Asking the user) instead of inventing a test.
 5. **Run the scenarios** with the `api-scenarios` skill, through `creds run` so the secrets are injected without ever being shown to you. The result is a markdown report: a summary table of scenarios, then each request with its response.
 6. **Afterwards:** if dev mode is still running, stop it (`pkill -INT -f 'tf env dev <service>'`) so no process is left behind. The env stays for the next round of this task, because the env is only yours.
-7. **Put the proof in the PR description**, once the PR exists. Generate the report with the `api-scenarios` skill, then `python3 ~/.claude/skills/api-scenarios/scripts/set_pr_section.py <number> <report.md>`: it adds a `## Validation` section to the description, or replaces the one from an earlier round, and leaves the rest of the description untouched. Keep the report file in a temporary directory, never in the repo. **No PR comments**: the script also removes validation comments from earlier rounds, so the PR does not collect them. The section holds only what was tested on the deployed service: the scenarios, the requests, the responses and the results. Do not write the linter, the unit tests, the build or anything else you checked into it, and do not list what you could not test.
+7. **Put the proof in the PR description**, once the PR exists. Generate the report with the `api-scenarios` skill, then `python3 ~/.claude/skills/api-scenarios/scripts/set_pr_section.py <number> <report.md>`: it adds a `## Validation` section to the description, or replaces the one from an earlier round, and leaves the rest of the description untouched. Keep the report file in a temporary directory, never in the repo. **No PR comments**: the script also removes validation comments from earlier rounds, so the PR does not collect them. The section holds only what was tested on the deployed service: the scenarios, the requests, the responses and the results. Do not write the linter, the unit tests, the build or anything else you checked into it. The one addition is what you could not test: before running the script, add a `**Not verified:** <check>: <why>.` line to `report.md` just above the `<details>` block, inside the validation markers (omit it when nothing was left out). When no scenario ran at all, write the block by hand in the format of the `verify` skill, markers included.
 
 ### Asking the user
 
@@ -70,7 +70,7 @@ You cannot talk to the user, but the orchestrator can. When you need a person (y
 
 `python3 ~/.claude/skills/orchestrate/scripts/orch.py signal needs_user --note "<one clear question or request, what you already tried>"`
 
-then reply "waiting for the user" and **stop**. The orchestrator relays the answer as `[orchestrator] ...` and you carry on. If the answer is that the user will test it manually, or to skip it, list it under "Not verified (manual test needed)" in the PR comment and continue to your verdict. Ask once per question, and keep the note short: the orchestrator can read your screen for the details.
+then reply "waiting for the user" and **stop**. The orchestrator relays the answer as `[orchestrator] ...` and you carry on. If the answer is that the user will test it manually, or to skip it, list it as "manual test needed" on the `**Not verified:**` line of the Validation section (B.7) and continue to your verdict. Ask once per question, and keep the note short: the orchestrator can read your screen for the details.
 
 ### Credentials
 
@@ -91,7 +91,7 @@ Reply with one line and stop. The engine delivers the findings to the worker wit
 **Pass:**
 1. If a PR for the branch already exists (your first message says so, or you opened it for the CI image), do not open another.
 2. Otherwise open a **draft PR**: base `<base>` (a parent task's branch when stacked, not main), title `prefix(<KEY>): short summary`, and in the description what changed and the ticket's link (the `Link:` line in your first message; none for `NOTICKET-*`). Use the `create-pr` skill if it exists on this machine, else `gh pr create --draft --base <base> --title ... --body ...`.
-3. If you ran runtime validation, write its section in the PR description (B.7). Nothing else goes into GitHub: no comments.
+3. If you ran runtime validation, or left anything not verified, write the Validation section in the PR description (B.7). Nothing else goes into GitHub: no comments.
 4. `python3 ~/.claude/skills/orchestrate/scripts/orch.py signal pr_open --pr <url>`, reply with the PR URL, and stop.
 
 ## Staying open for the next round
@@ -102,7 +102,7 @@ After your verdict you do not exit: you stay open and idle in your pane until th
 2. Check **each finding you raised before** and say whether it is fixed.
 3. Reuse your scenario file where it still fits, and add scenarios for what changed.
 4. If a PR already exists, do not open another: replace the `## Validation` section of its description (B.7) instead.
-5. Give your verdict the same way as before (the `signal` commands below).
+5. Give your verdict the same way as before (the `signal` commands under Verdict, above).
 
 ## Never
 

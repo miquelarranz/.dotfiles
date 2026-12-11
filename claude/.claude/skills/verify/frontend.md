@@ -106,7 +106,9 @@ Save screenshots and videos in a temporary directory outside the repo, named `<n
 
 ## One-time setup (per machine)
 
-1. `bash ~/.claude/skills/verify/scripts/agent-chrome.sh` opens the agent's Chrome.
-2. Typortal: download the latest `typortal.zip` release of Typeform/typortal-chrome-extension (`gh release download -R Typeform/typortal-chrome-extension --pattern typortal.zip`), unzip it into a permanent folder (for example `~/.cache/agent-chrome-extensions/ext`), then in that Chrome open `chrome://extensions`, enable Developer mode, **Load unpacked**, pick the folder. Pin it. It stays across runs; update it by repeating this with a new release.
-3. Store the test account: add `TF_AGENT_EMAIL` and `TF_AGENT_PASSWORD` to `~/.local/state/orchestrate/credentials.json` yourself (mode 600).
-4. Set `verify.frontend.mode` to `typortal` once its overrides work, and `verify.frontend.login` to `script`.
+Steps 2 to 4 are for the user, done once by hand. The agent only runs step 1 and, when something is missing, points the user here. It never asks for the test password in the chat and never writes credentials itself.
+
+1. `bash ~/.claude/skills/verify/scripts/agent-chrome.sh` opens the agent's Chrome (the agent runs this too; it is safe to repeat).
+2. **User:** Typortal: download the latest `typortal.zip` release of Typeform/typortal-chrome-extension (`gh release download -R Typeform/typortal-chrome-extension --pattern typortal.zip`), unzip it into a permanent folder (for example `~/.cache/agent-chrome-extensions/ext`), then in that Chrome open `chrome://extensions`, enable Developer mode, **Load unpacked**, pick the folder. Pin it. It stays across runs; update it by repeating this with a new release.
+3. **User:** store the test account: add `TF_AGENT_EMAIL` and `TF_AGENT_PASSWORD` to `~/.local/state/orchestrate/credentials.json` by hand (mode 600).
+4. **User:** set `verify.frontend.mode` to `typortal` once its overrides work, and `verify.frontend.login` to `script`.

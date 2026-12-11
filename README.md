@@ -93,7 +93,7 @@ No tracker (tasks from a plain list, nothing synced): `"tracker": { "skill": "tr
 ### Examples
 
 - `/investigate how does X work`: writes a note under `research_dir/<Area>/`.
-- `/doc-to-tickets ~/Desktop/notes/Area/2026-11-30 Plan.md` (or a Notion page): proposes an epic plus tickets with dependencies, waits for an explicit OK, then creates them through the tracker skill (Linear or Jira) and returns their keys.
+- `/doc-to-tickets ~/Desktop/notes/Area/2026-11-30 Plan.md` (or a Notion page): proposes a project (an epic in Jira) plus tickets with dependencies, waits for an explicit OK, then creates them through the tracker skill (Linear or Jira) and returns their keys.
 - `/orchestrate ENG-12 ENG-13` (or `/orchestrate fix the login bug; add dark mode` with `tracker-none`): runs them as parallel worker + validator sessions and moves the tickets In Progress → In Review → Done.
 
 ## Updating another machine

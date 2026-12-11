@@ -56,7 +56,7 @@ Never print, store or commit credentials. Use `creds run` where it exists, other
 
 ## 4. Not verified and questions
 
-Three outcomes besides pass/fail:
+Four outcomes besides pass/fail:
 
 - **Ask first, for the VPN**: if an env URL does not respond, ask the user whether the VPN is up before giving up.
 - **Not verified**: something outside the code stops you (no env, no Docker, no credentials, preview not built, or the user cannot fix the VPN). Record what and why. Do not fail the task.
@@ -66,6 +66,7 @@ Three outcomes besides pass/fail:
 ## 5. Evidence block
 
 ```
+<!-- validation:start -->
 ## Validation
 <one line: N checked, N passed, N not verified. Environment kind(s).>
 
@@ -77,6 +78,9 @@ Three outcomes besides pass/fail:
 **Not verified:** <check>: <why>. (omit when empty)
 
 <details><summary>Requests, responses and logs</summary> ... </details>
+<!-- validation:end -->
 ```
 
-Rules: only things run on the deployed or local service go in it. No lint or unit test results. Failures show the request or step, the expected result and what actually happened. For `frontend` rows add before/after screenshots as `![...](/abs/path.png)`: `set_pr_section.py` uploads them with `gh pr edit --attach`. Under the orchestrator put the block in the PR description with `python3 ~/.claude/skills/api-scenarios/scripts/set_pr_section.py <pr> <report.md>` (it replaces the previous round's section); otherwise print it and offer to do that.
+Keep the two `<!-- validation:... -->` markers: `set_pr_section.py` refuses a report without them, and uses them to replace the previous round's section. The `**Not verified:**` line is part of the block and goes into the PR with it.
+
+Rules: only things run on the deployed or local service go in it (plus the Not verified line). No lint or unit test results. Failures show the request or step, the expected result and what actually happened. For `frontend` rows add before/after screenshots as `![...](/abs/path.png)`: `set_pr_section.py` uploads them with `gh pr edit --attach`. Under the orchestrator put the block in the PR description with `python3 ~/.claude/skills/api-scenarios/scripts/set_pr_section.py <pr> <report.md>` (it replaces the previous round's section); otherwise print it and offer to do that.

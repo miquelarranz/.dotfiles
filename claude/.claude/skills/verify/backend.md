@@ -19,7 +19,7 @@ An MCP tool is an API call with a different transport. Use the same runner: `POS
  "expect": {"status": 200, "json": {"result.structuredContent": "*"}}}
 ```
 
-The runner reads the last `data:` line of the streamed reply. Tool names carry a service prefix: confirm with a `tools/list` call first. Details on tokens, JWT exchange and the stateless endpoint are in the `test-mcp` skill; reuse them instead of repeating them. Failure paths: unknown tool, invalid arguments, no token, another account.
+The runner reads the last `data:` line of the streamed reply. Tool names carry a service prefix: confirm with a `tools/list` call first. The stateless endpoint, headers and tool-name prefix are in `test-mcp` step 3. Under the orchestrator take the token from `creds run` and `auth_exchange` and skip `test-mcp` step 2, which asks the user; in a plain session follow step 2. Failure paths: unknown tool, invalid arguments, no token, another account.
 
 ## flag
 
