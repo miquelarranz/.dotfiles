@@ -7,7 +7,7 @@ description: Run a list of HTTP scenarios against a service (for example one on 
 
 A script runs the scenarios and writes the report; you only write the scenario file.
 
-The runner is plain HTTP and works against any service. Credentials (`creds run`), `auth_exchange` and the ephemeral-env URL are optional and only used where the machine has them set up (runtime validation, `orch.py init --ephemeral`); without them, put the base URL and headers straight in the scenario file and run the script directly.
+The runner is plain HTTP and works against any service. Credentials (`creds run`), `auth_exchange` and the ephemeral-env URL are optional and only used where the machine has them set up (runtime validation with the `ephemeral` backend); without them, put the base URL and headers straight in the scenario file and run the script directly.
 
 ```bash
 python3 ~/.claude/skills/orchestrate/scripts/orch.py creds run -- \

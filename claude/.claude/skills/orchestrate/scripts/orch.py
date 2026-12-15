@@ -20,7 +20,6 @@ Commands (run from the orchestrator's terminal; the run is bound to it. Add --ru
   retry KEY "message"                           reset rounds and wake the worker (after `stuck`)
   cost [--repo PATH] [--since EPOCH]            token totals (dollars if prices.json is filled)
   adopt-v1 <v1 state.json> [--out tasks.json]   convert an orchestrate (v1) run into a tasks.json for init
-  ephemeral on|off|status                       switch runtime validation (migrations, ephemeral API tests) for the current run
   revalidate KEY                                run the validator again on a task whose PR is already open
   envs                                          each task's own ephemeral env (created by its validator, deleted after merge)
   hold KEY "reason" | hold KEY --release        keep a merged task from going Done / being cleaned up (external condition)
@@ -171,12 +170,6 @@ def state_file():
         if (d / "latest").exists():
             return d / (d / "latest").read_text().strip() / "state.json"
     sys.exit("no run found for this terminal: run `orch.py init` first (or pass --run <id>)")
-
-
-def ephemeral_on(st):
-    """Runtime validation is on if the run was started with --ephemeral, or `orch.py ephemeral on` was run
-    (a marker file next to the state, so a live run can be switched without racing its watch loop)."""
-    return bool(st.get("ephemeral")) or (pathlib.Path(st["_file"]).parent / "ephemeral").exists()
 
 
 def load():
@@ -468,7 +461,7 @@ def launch_validator(st, t, out=None, extra=""):
         hc_send(name, f"[orchestrator] The worker pushed a new commit for {key} (round {t['round']}/{MAX_ROUNDS}). "
                       f"Re-validate from scratch: re-run every check and scenario, do not rely on earlier results, "
                       f"and confirm each finding you raised before is fixed.{existing}{extra} "
-                      f"Runtime validation is {'ON' if ephemeral_on(st) else 'OFF'}. Give your verdict the usual way.")
+                      "Give your verdict the usual way.")
         return
     argv = ["claude", "--permission-mode", "auto", "--add-dir", trepo(st, t),
             "--agent", "validator",
@@ -479,7 +472,7 @@ def launch_validator(st, t, out=None, extra=""):
     existing = f" A PR already exists ({t['prs']}): do not open another, just report." if t.get("prs") else ""
     hc_send(name, f"{ticket_block(t)}\n\nBranch: {t['branch']}  Base: origin/{t['base']}\n"
                   f"Worker terminal: {worker}   Your terminal: {name}   Round: {t['round']}/{MAX_ROUNDS}.{existing}\n"
-                  f"{extra.strip()}\nEphemeral-env validation of backend changes: {'ON' if ephemeral_on(st) else 'OFF (skip that stage, list the manual steps on the **Not verified:** line of the Validation section in the PR description instead)'}.\nStart now.")
+                  f"{extra.strip()}\nStart now.")
 
 
 SIGNAL = "python3 ~/.claude/skills/orchestrate/scripts/orch.py signal impl_done"
@@ -1102,7 +1095,7 @@ def cmd_init(a):
     d = STATE_ROOT / run
     d.mkdir(parents=True)
     st = {"run": run, "root": root, "bases": bases, "cap": a.cap, "started": time.time(),
-          "anchor": os.environ.get("HC_TERMINAL_ID", ""), "ignore_checks": a.ignore_check or [], "ephemeral": bool(a.ephemeral), "tasks": {},
+          "anchor": os.environ.get("HC_TERMINAL_ID", ""), "ignore_checks": a.ignore_check or [], "tasks": {},
           "_file": str(d / "state.json")}
     for t in tasks:
         k = t["key"]
@@ -1173,7 +1166,7 @@ def cmd_status(a):
     st = load()
     rows = run_cost_rows(st)
     repos = sorted({trepo(st, t) for t in st["tasks"].values()})
-    print(f"run {st['run']}  cap {st['cap']}  runtime validation {'ON' if ephemeral_on(st) else 'OFF'}  repos: {', '.join(os.path.basename(r) for r in repos)}")
+    print(f"run {st['run']}  cap {st['cap']}  repos: {', '.join(os.path.basename(r) for r in repos)}")
     for k, t in st["tasks"].items():
         tok = rows.get(f"{t['key']}@{os.path.basename(trepo(st, t))}", {})
         n = sum(x["output"] + x["input"] + x["cache_write"] for x in tok.values())
@@ -1313,18 +1306,6 @@ def cmd_adopt_v1(a):
     print(f"{len(out)} tasks written to {a.out} ({sum(1 for o in out if '_todo' in o)} need branch/title from the tracker)")
 
 
-def cmd_ephemeral(a):
-    st = load()
-    marker = pathlib.Path(st["_file"]).parent / "ephemeral"
-    if a.state == "on":
-        marker.write_text("on")
-    elif a.state == "off":
-        marker.unlink(missing_ok=True)
-        st_flag = bool(st.get("ephemeral"))
-        if st_flag:
-            print("note: this run was started with --ephemeral; the marker is removed but the saved flag stays on")
-    print(f"runtime validation for run {st['run']}: {'ON' if ephemeral_on({**st, '_file': st['_file']}) else 'OFF'}")
-
 
 def cmd_revalidate(a):
     """Run the validator again on a task that already has a PR (for example to test runtime validation on it)."""
@@ -1452,7 +1433,6 @@ def main():
     sp = ap.add_subparsers(dest="cmd", required=True)
     p = sp.add_parser("init"); p.add_argument("tasks"); p.add_argument("--cap", type=int, default=4); p.add_argument("--base")
     p.add_argument("--ignore-check", action="append", help="substring of a CI check name that must not count as a failure (repeatable)")
-    p.add_argument("--ephemeral", action="store_true", help="validators also test backend changes on an ephemeral env (needs test credentials)")
     p.add_argument("--context", help="markdown with decisions carried over from a previous run; the orchestrator reads it")
     p.set_defaults(f=cmd_init)
     p = sp.add_parser("watch"); p.add_argument("--every", type=int, default=60); p.set_defaults(f=lambda a: cmd_tick(a, True))
@@ -1465,7 +1445,6 @@ def main():
     p = sp.add_parser("start"); p.add_argument("request", nargs="?"); p.set_defaults(f=cmd_start)
     p = sp.add_parser("adopt-v1"); p.add_argument("state"); p.add_argument("--out", default="tasks.json"); p.add_argument("--repo")
     p.set_defaults(f=cmd_adopt_v1)
-    p = sp.add_parser("ephemeral"); p.add_argument("state", choices=["on", "off", "status"]); p.set_defaults(f=cmd_ephemeral)
     p = sp.add_parser("revalidate"); p.add_argument("key"); p.set_defaults(f=cmd_revalidate)
     sp.add_parser("envs").set_defaults(f=cmd_envs)
     p = sp.add_parser("hold"); p.add_argument("key"); p.add_argument("reason", nargs="?"); p.add_argument("--release", action="store_true")
