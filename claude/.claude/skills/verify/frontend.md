@@ -49,7 +49,7 @@ The browser tools drive a **dedicated Chrome** (own profile `~/.cache/agent-chro
 
 `verify.frontend.login` in machine.json says how this machine logs in, and only matters for apps behind the admin login:
 
-- `script` (default where credentials exist): run `python3 ~/.claude/skills/orchestrate/scripts/orch.py creds run -- node ~/.claude/skills/verify/scripts/login.mjs "<admin url>"` before the checks. It fills the login form of the test account using `TF_AGENT_EMAIL` and `TF_AGENT_PASSWORD` from the credentials store, so you never see them. Output: `LOGGED IN`, `ALREADY LOGGED IN`, or `LOGIN FAILED: ...` (credentials rejected or expired: ask the user). Check they are stored with `orch.py creds check TF_AGENT_EMAIL TF_AGENT_PASSWORD`; if missing, ask the user to add them to `~/.local/state/orchestrate/credentials.json` by hand (do not ask them to paste a password into the chat).
+- `script` (default where credentials exist): run `python3 ~/.claude/skills/orchestrate/scripts/orch.py creds run -- node ~/.claude/skills/verify/scripts/login.mjs "<admin url>"` before the checks. It fills the login form of the test account using `TEST_ACCOUNT_EMAIL` and `TEST_ACCOUNT_PASSWORD` from the credentials store, so you never see them. Output: `LOGGED IN`, `ALREADY LOGGED IN`, or `LOGIN FAILED: ...` (credentials rejected or expired: ask the user). Check they are stored with `orch.py creds check TEST_ACCOUNT_EMAIL TEST_ACCOUNT_PASSWORD`; if missing, ask the user to add them to `~/.local/state/orchestrate/credentials.json` by hand (do not ask them to paste a password into the chat).
 - `manual`: if the page shows the login screen, ask the user to log in in that Chrome, then continue.
 - `none`: no login is needed (local apps, or an app with no auth). Skip this step.
 
@@ -110,5 +110,5 @@ Steps 2 to 4 are for the user, done once by hand. The agent only runs step 1 and
 
 1. `bash ~/.claude/skills/verify/scripts/agent-chrome.sh` opens the agent's Chrome (the agent runs this too; it is safe to repeat).
 2. **User:** Typortal: download the latest `typortal.zip` release of Typeform/typortal-chrome-extension (`gh release download -R Typeform/typortal-chrome-extension --pattern typortal.zip`), unzip it into a permanent folder (for example `~/.cache/agent-chrome-extensions/ext`), then in that Chrome open `chrome://extensions`, enable Developer mode, **Load unpacked**, pick the folder. Pin it. It stays across runs; update it by repeating this with a new release.
-3. **User:** store the test account: add `TF_AGENT_EMAIL` and `TF_AGENT_PASSWORD` to `~/.local/state/orchestrate/credentials.json` by hand (mode 600).
+3. **User:** store the test account: add `TEST_ACCOUNT_EMAIL` and `TEST_ACCOUNT_PASSWORD` to `~/.local/state/orchestrate/credentials.json` by hand (mode 600).
 4. **User:** set `verify.frontend.mode` to `typortal` once its overrides work, and `verify.frontend.login` to `script`.

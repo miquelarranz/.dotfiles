@@ -47,9 +47,9 @@ if grep -q 'GITHUB_TOKEN' "$HOME/.npmrc" 2>/dev/null; then
   [ "$code" = 200 ] && ok "GITHUB_TOKEN can read the private @typeform packages" || bad "GITHUB_TOKEN cannot read private packages (HTTP $code)" "export a token with read:packages in ${envfile:-your shell rc / ~/.zshrc.work}"
 fi
 if [ "$login" = script ]; then
-  python3 "$HOME/.claude/skills/orchestrate/scripts/orch.py" creds check TF_AGENT_EMAIL TF_AGENT_PASSWORD >/dev/null 2>&1 \
-    && ok "test account credentials stored (TF_AGENT_EMAIL, TF_AGENT_PASSWORD)" \
-    || bad "test account credentials missing" "add TF_AGENT_EMAIL and TF_AGENT_PASSWORD to ~/.local/state/orchestrate/credentials.json by hand (mode 600)"
+  python3 "$HOME/.claude/skills/orchestrate/scripts/orch.py" creds check TEST_ACCOUNT_EMAIL TEST_ACCOUNT_PASSWORD >/dev/null 2>&1 \
+    && ok "test account credentials stored (TEST_ACCOUNT_EMAIL, TEST_ACCOUNT_PASSWORD)" \
+    || bad "test account credentials missing" "add TEST_ACCOUNT_EMAIL and TEST_ACCOUNT_PASSWORD to ~/.local/state/orchestrate/credentials.json by hand (mode 600)"
 fi
 
 echo "Browser"
