@@ -49,7 +49,7 @@ bash ~/.claude/skills/verify/scripts/doctor.sh
 
 1. `bash ~/.claude/skills/verify/scripts/agent-chrome.sh` starts the agent's Chrome: its own profile (`~/.cache/agent-chrome`) and debug port 9222. The profile persists (login session, extensions); it is not in this repo because it holds cookies, and it cannot move between machines.
 2. Typortal, once, in that Chrome: `gh release download -R Typeform/typortal-chrome-extension --pattern typortal.zip`, unzip it into a permanent folder (for example `~/.cache/agent-chrome-extensions/ext`), then `chrome://extensions` > Developer mode > Load unpacked. Chrome cannot load it from a script.
-3. The test account's login: add `TF_AGENT_EMAIL` and `TF_AGENT_PASSWORD` to `~/.local/state/orchestrate/credentials.json` by hand (a JSON object, mode 600). Also `ACCOUNT_ID` and `API_KEY` for backend checks. They are injected with `orch.py creds run`, so the model never sees them; do not paste them into a chat.
+3. The test account's login: add `TEST_ACCOUNT_EMAIL` and `TEST_ACCOUNT_PASSWORD` to `~/.local/state/orchestrate/credentials.json` by hand (a JSON object, mode 600). Also `ACCOUNT_ID` and `API_KEY` for backend checks. They are injected with `orch.py creds run`, so the model never sees them; do not paste them into a chat.
 4. `~/.claude/machine.json`: `verify`, and `orchestrate.env_file` pointing at the file that exports `GITHUB_TOKEN` (see the keys below). Re-run the doctor.
 
 On a machine with no ephemeral envs (the personal PC): `"verify": {"backends": ["local"], "frontend": {"login": "none"}}`. Local apps are run from the branch and compared with the base branch, with no hash.

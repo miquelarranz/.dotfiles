@@ -4,14 +4,14 @@
 //   creds run -- node login.mjs <url>            log in if the page shows the login form
 //   node login.mjs <url> --check                 only report whether a login form is found (no credentials needed)
 //
-// Reads TF_AGENT_EMAIL and TF_AGENT_PASSWORD from the environment (inject them with `creds run`).
+// Reads TEST_ACCOUNT_EMAIL and TEST_ACCOUNT_PASSWORD from the environment (inject them with `creds run`).
 // Talks to Chrome over the DevTools port (AGENT_CHROME_PORT, default 9222). Needs Node 22+ (built-in WebSocket).
 // Prints only status words, never values. Exit: 0 ok, 1 login failed, 3 credentials missing, 4 chrome not reachable.
 const [url, ...flags] = process.argv.slice(2);
 if (!url) { console.error('usage: login.mjs <url> [--check]'); process.exit(2); }
 const check = flags.includes('--check');
-const email = process.env.TF_AGENT_EMAIL, pass = process.env.TF_AGENT_PASSWORD;
-if (!check && (!email || !pass)) { console.error('CREDENTIALS MISSING: TF_AGENT_EMAIL / TF_AGENT_PASSWORD (run through creds run)'); process.exit(3); }
+const email = process.env.TEST_ACCOUNT_EMAIL, pass = process.env.TEST_ACCOUNT_PASSWORD;
+if (!check && (!email || !pass)) { console.error('CREDENTIALS MISSING: TEST_ACCOUNT_EMAIL / TEST_ACCOUNT_PASSWORD (run through creds run)'); process.exit(3); }
 const port = process.env.AGENT_CHROME_PORT || 9222;
 const EMAIL = 'input[type=email],input[name=email],input[name=username],input[autocomplete=username],input[autocomplete=email]';
 const PASS = 'input[type=password]';
