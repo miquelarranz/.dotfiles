@@ -72,7 +72,7 @@ If the env URL does not load, or the shell reports it cannot reach the env, ask 
 
 ## Locally (no ephemeral, or a non-Typeform app)
 
-Run the app from the branch's worktree with the repo's own dev command (README or CLAUDE.md); the **after** state is that URL. For **before**, start the base branch (`origin/<base>`) in a second worktree on another port and open the same path. Use the same data in both. If the app needs backends the machine does not have, that check is not verified, with the reason. Notes on how to start apps on this machine go in the `verify.notes` file.
+Run the app from the branch's worktree with the repo's own dev command (`docs/verify.md`, else CLAUDE.md or README, see `backend.md` "Getting the service running"); the **after** state is that URL. For **before**, start the base branch (`origin/<base>`) in a second worktree on another port and open the same path. Use the same data in both. If the app needs backends the machine does not have, that check is not verified, with the reason. Notes on how to start apps on this machine go in the `verify.notes` file.
 
 ## Driving the browser
 
