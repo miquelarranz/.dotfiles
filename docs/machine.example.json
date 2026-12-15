@@ -10,7 +10,8 @@
     "frontend": {
       "mode": "param",
       "login": "none"
-    }
+    },
+    "self_review": true
   },
   "orchestrate": {}
 }
