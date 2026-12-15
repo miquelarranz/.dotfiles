@@ -36,4 +36,10 @@ Follow the repo's CLAUDE.md. Apply on an empty database, roll back one step, app
 ## Getting the service running
 
 - **Ephemeral** (backend with a chart): use `engineering:ephemeral-envs` for the commands; always pass the env explicitly. Dev mode first (`tf env dev`, at most 5 minutes), then the PR's `dev-<hash>` image. Under the orchestrator the validator already owns this flow: follow its "Runtime validation" section for creating, reusing and never deleting envs.
-- **Local**: the repo's own run target with dependencies from Docker. If it needs secrets or services the machine does not have, that check is **not verified**, with the reason.
+- **Local**: find out how to run the app in this order, and stop at the first source that answers:
+  1. **`docs/verify.md` in the repo** (the repo's own verification instructions: services, env vars, migrate/start/health/stop commands, how to authenticate in a test, what cannot be checked). Follow it.
+  2. The repo's `CLAUDE.md`, then its README and `docs/` (for example a local-development page), and the Makefile or package scripts.
+  3. The machine's `verify.notes` file (quirks of this machine: VPN, ports to avoid, which Chrome profile is logged in). It adds to 1 and 2, it does not replace them.
+
+  Use private resources so parallel validators never collide: your own containers (unique name, free port) and env vars exported in the shell, never a committed or shared `.env`. If the app needs secrets or services the machine does not have, that check is **not verified**, with the reason.
+  If the repo has no `docs/verify.md` and you worked out how to run it, put a draft of one in your findings (use `~/dotfiles/docs/verify.template.md`, or `~/.claude/verify.template.md` if present) so the user can add it to the repo. Do not commit it yourself.
