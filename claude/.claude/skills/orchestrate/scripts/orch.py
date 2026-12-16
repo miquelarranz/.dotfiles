@@ -20,7 +20,7 @@ Commands (run from the orchestrator's terminal; the run is bound to it. Add --ru
   retry KEY "message"                           reset rounds and wake the worker (after `stuck`)
   cost [--repo PATH] [--since EPOCH]            token totals (dollars if prices.json is filled)
   adopt-v1 <v1 state.json> [--out tasks.json]   convert an orchestrate (v1) run into a tasks.json for init
-  revalidate KEY                                run the validator again on a task whose PR is already open
+  revalidate KEY                                run the validator again on a task whose PR is already open (wakes the live validator, which keeps its old instructions; kill it first for a fresh session)
   envs                                          each task's own ephemeral env (created by its validator, deleted after merge)
   hold KEY "reason" | hold KEY --release        keep a merged task from going Done / being cleaned up (external condition)
   signal needs_user --note "<question>"         a validator asks the user something (through the orchestrator)
