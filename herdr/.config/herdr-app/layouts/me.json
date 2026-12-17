@@ -75,6 +75,20 @@
             "props": {
               "buttons": [
                 {
+                  "id": "review-queue",
+                  "label": "Review queue",
+                  "icon": "mods/github-prs/pr.svg",
+                  "when": {
+                    "node": "review-queue"
+                  },
+                  "action": {
+                    "type": "panel",
+                    "container": "panel",
+                    "stack": "panel-body",
+                    "target": "review-queue"
+                  }
+                },
+                {
                   "id": "github-prs",
                   "label": "Pull requests",
                   "icon": "mods/github-prs/pr.svg",
@@ -152,6 +166,13 @@
                   "type": "stack",
                   "children": [
                     {
+                      "id": "review-queue",
+                      "type": "block",
+                      "content": {
+                        "mod": "review-queue"
+                      }
+                    },
+                    {
                       "id": "files",
                       "type": "block",
                       "content": {
@@ -183,7 +204,7 @@
                       }
                     }
                   ],
-                  "active": "github-prs"
+                  "active": "review-queue"
                 }
               ],
               "size": {
