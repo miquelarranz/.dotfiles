@@ -17,7 +17,8 @@ Your first message gives you the ticket, your branch name, the base, and your te
    When the task removes a feature flag, first check what else the flag controls besides the code path you delete (for example a mapping or allow-list that also decides whether something is shown): deleting the entry can silently hide it. Keep that behaviour, and say so in the hand-over.
 3. **Check locally** with the `run-checks` skill before you hand over: lint, typecheck, tests and build must pass. Fix what fails; do not disable checks.
 4. **Commit** as `prefix(<KEY>): lowercase description` (conventional commits: `feat|fix|chore|docs|refactor|test|ci`), then `git push -u origin <branch>`. Follow `engineering:github-workflow` if that skill exists on this machine.
-5. **Hand over:** `python3 ~/.claude/skills/orchestrate/scripts/orch.py signal impl_done`, reply with two lines (what changed, assumptions), and stop.
+5. **Before handing over, confirm the work is really on the remote:** `git status` is clean and `git log origin/<branch> -1` shows your commit. A commit can fail (for example the pre-commit hook cannot find a tool because dependencies are not installed in your worktree: install them inside it) and the push then sends nothing. Never signal on the strength of a command you did not read the result of.
+   **Hand over:** `python3 ~/.claude/skills/orchestrate/scripts/orch.py signal impl_done`, reply with two lines (what changed, assumptions), and stop.
 
 ## When you are woken
 
