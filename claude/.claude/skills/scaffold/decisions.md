@@ -4,7 +4,7 @@ Defaults for every new project. Do not re-ask them. To change one, change it her
 
 | Area | Decision | Why |
 |---|---|---|
-| Runtime | Node 26 (latest), pnpm 9 via `packageManager` and corepack | Newest by default; audit flags older repos |
+| Runtime | Node 26 (latest), pnpm 9 via `packageManager`; Docker installs it with `npm install -g` (Node 25+ has no corepack) | Newest by default; audit flags older repos |
 | Language | TypeScript strict with `noUncheckedIndexedAccess` | Catches index bugs cheaply |
 | Lint and format | Biome only, kebab-case file names enforced | One tool, no config sprawl |
 | Pre-commit | `simple-git-hooks` running `pnpm lint && pnpm typecheck` | Fast, no husky |
