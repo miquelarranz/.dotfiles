@@ -23,6 +23,7 @@ done
 echo "Node and CI"
 [[ "$(tr -d '[:space:]' < .nvmrc 2>/dev/null)" == "$std_node" ]] && ok "Node $std_node" || flag ".nvmrc is $(cat .nvmrc 2>/dev/null), standard is $std_node"
 grep -q "node:$std_node" Dockerfile 2>/dev/null && ok "Dockerfile base image" || flag "Dockerfile base image is not node:$std_node"
+grep -q corepack Dockerfile 2>/dev/null && flag "Dockerfile uses corepack, which Node 25+ no longer ships (npm install -g pnpm instead)" || ok "Dockerfile installs pnpm directly"
 for pin in 'actions/checkout@v7' 'pnpm/action-setup@v6' 'actions/setup-node@v7'; do
   grep -q "$pin" .github/workflows/ci.yml 2>/dev/null && ok "$pin" || flag "ci.yml does not use $pin"
 done

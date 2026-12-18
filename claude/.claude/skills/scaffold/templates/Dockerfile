@@ -1,7 +1,9 @@
 # One image: the Astro Node server (dist/) plus the migration script (run as the Fly release command).
 # Configuration comes from environment variables only; nothing secret is baked in.
 FROM node:26-slim AS base
-RUN corepack enable && corepack prepare pnpm@9.15.9 --activate
+ENV PNPM_HOME=/pnpm
+# Node 25+ no longer bundles corepack, so install pnpm directly.
+RUN npm install -g pnpm@9.15.9
 WORKDIR /app
 
 FROM base AS build
