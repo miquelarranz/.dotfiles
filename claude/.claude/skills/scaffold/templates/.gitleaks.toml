@@ -1,0 +1,18 @@
+# Repo-specific gitleaks config. Extends the default rules (age private keys,
+# cloud keys, generic tokens) and adds the Fly and Netlify token formats.
+title = "{{name}} gitleaks config"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "fly-access-token"
+description = "Fly.io access token"
+regex = '''\b(?:FlyV1 fm[12]_|fo1_)[A-Za-z0-9+/=_,-]{20,}'''
+keywords = ["flyv1", "fo1_"]
+
+[[rules]]
+id = "netlify-access-token"
+description = "Netlify personal access token"
+regex = '''\bnfp_[A-Za-z0-9]{36,}\b'''
+keywords = ["nfp_"]
