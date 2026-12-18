@@ -46,13 +46,15 @@ export function parsePr(text) {
 
 const NONE = /^(none|n\/a|-)\.?$/i;
 // What the verify skill promises, as checks on the PR text. Returns what is missing (blocks) and notes (does not block).
-export function gaps(pr) {
+// Repos whose PRs are frontend whatever files they touch (a flag removal can be .ts only).
+export const FRONTEND_REPOS = ["automations"];
+export function gaps(pr, repo = "") {
   const missing = [], notes = [];
   const front = pr.rows.filter((r) => r.kind.includes("frontend"));
   for (const r of pr.rows) if (/^fail/i.test(r.result)) missing.push(`check failed: ${r.check}`);
-  if (front.length && pr.images < 1) missing.push(`frontend: no screenshots or recording for ${front.length} frontend check${front.length > 1 ? "s" : ""}`);
-  const ui = pr.files.some((f) => /\.(tsx|jsx|css|scss)$/.test(f) && !/(\.test\.|\.spec\.|\/__tests__\/|\/mocks?\/)/.test(f));
-  if (ui && !front.length) missing.push("UI files changed but no frontend check in the block");
+  const ui = pr.files.some((f) => /\.(tsx|jsx|css|scss|vue|svelte)$/.test(f) && !/(\.test\.|\.spec\.|\/__tests__\/|\/mocks?\/)/.test(f));
+  // A frontend PR needs at least one screenshot or recording. The table rows are not required, the picture is.
+  if ((front.length || ui || FRONTEND_REPOS.includes(repo)) && pr.images < 1) missing.push(front.length ? `frontend: no screenshots or recording for ${front.length} frontend check${front.length > 1 ? "s" : ""}` : "frontend PR: no screenshots or recording");
   if (pr.files.some((f) => /(^|\/)migrations?\//.test(f) || f.endsWith(".sql")) && !pr.rows.some((r) => r.kind.includes("migration"))) missing.push("migration added but not run (no migration check)");
   if (pr.notVerified && !NONE.test(pr.notVerified)) {
     const text = pr.notVerified;
@@ -69,6 +71,8 @@ export function classify(task, pr) {
   const s = task.status;
   const base = { why: "", tags: [] };
   if (s === "completed" || s === "merged") return null;
+  // A PR that is closed or merged is no longer work to do, whatever the task says.
+  if (pr && (pr.state === "CLOSED" || pr.state === "MERGED")) return null;
   if (s === "stuck") return { ...base, stage: "stuck", why: "stuck: needs guidance" };
   if (task.hold) return { ...base, stage: "queued", why: `held: ${task.hold}` };
   if (s === "pending") return { ...base, stage: "queued", why: task.parents?.length ? "waiting on parents" : "queued" };
@@ -82,7 +86,7 @@ export function classify(task, pr) {
   if (pr.running) return { ...base, stage: "ci", why: `${pr.running} check${pr.running > 1 ? "s" : ""} running` };
   if (pr.behind) return { ...base, stage: "ci", why: "behind base, catching up" };
   if (!pr.verified) return { ...base, stage: "unverified", why: "no validation block in the PR" };
-  const g = gaps(pr);
+  const g = gaps(pr, String(task.repo ?? "").split("/").pop());
   if (g.missing.length) return { ...base, stage: "incomplete", why: g.missing[0], missing: g.missing };
   const tags = g.notes.length ? ["post-merge steps"] : [];
   return { stage: "ready", why: "CI green · no conflicts · evidence complete", detail: g.notes.length ? `Not verified (allowed): ${g.notes.join("; ")}` : "", tags, missing: [] };
@@ -107,12 +111,20 @@ function withOverride(c, o, pr) {
 }
 
 /** A PR that is not part of an orchestrator run: no validation block is expected. */
-export function classifyExternal(pr) {
+export function classifyExternal(pr, repo = "") {
   if (!pr || pr.state === "CLOSED") return null;
   const tags = ["not orchestrated", ...(pr.draft ? ["draft"] : [])];
   if (pr.failing) return { stage: "blocked", why: `${pr.failing} check${pr.failing > 1 ? "s" : ""} failing`, tags: [], missing: [] };
   if (pr.conflicts) return { stage: "blocked", why: "merge conflicts", tags: [], missing: [] };
   if (pr.running || pr.behind) return { stage: "ci", why: pr.running ? `${pr.running} checks running` : "behind base", tags: [], missing: [] };
+  // A PR the orchestrator's validator wrote a validation block into (even in an older run) gets the same evidence rules.
+  if (pr.verified) {
+    const g = gaps(pr, repo);
+    if (g.missing.length) return { stage: "incomplete", why: g.missing[0], tags: [], missing: g.missing };
+    return { stage: "ready", why: "CI green · no conflicts · evidence complete", tags: [...tags, ...(g.notes.length ? ["post-merge steps"] : [])], detail: g.notes.length ? `Not verified (allowed): ${g.notes.join("; ")}` : "", missing: [] };
+  }
+  // The orchestrator names branches type/KEY_description. One of those with no validation block yet is not done.
+  if (/^(feat|fix|chore)\/[A-Z][A-Z0-9]*-\d+_/.test(pr.branch ?? "")) return { stage: "unverified", why: "no validation block in the PR", tags: [], missing: [] };
   return { stage: "ready", why: "CI green · no conflicts", tags, missing: [] };
 }
 
@@ -131,7 +143,7 @@ export function build(tasks, prs, order = [], overrides = {}, extras = []) {
       repo, number, url: pr?.url ?? null, label: t.label, worker: t.worker_name, sha: pr?.sha ?? "", branch: pr?.branch ?? t.branch ?? "", base: pr?.base ?? t.base ?? "", source: "orchestrator", ...c, updated: pr?.updated ?? 0 });
   }
   for (const x of extras) {
-    let c = classifyExternal(x.pr);
+    let c = classifyExternal(x.pr, x.repo);
     if (!c) continue;
     c = withOverride(c, overrides[overrideKey(x.repo, x.pr.number)], x.pr);
     rows.push({ id: `${x.repo}#${x.pr.number}`, key: `#${x.pr.number}`, sub: "", title: x.title, repo: x.repo, number: x.pr.number, url: x.pr.url,

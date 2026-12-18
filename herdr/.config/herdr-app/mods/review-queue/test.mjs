@@ -35,4 +35,17 @@ const mk = (n, head, baseRef) => ({ repo: "r", title: "x", pr: parsePr(JSON.stri
 const st2 = build([], new Map(), [], {}, [mk(1, "a", "main"), mk(2, "b", "a")]);
 ok("stacked", 1, st2.flatMap((g) => g.rows).find((r) => r.number === 2).stackedOn);
 ok("stacked stage", ["ready", "stacked"], build([], new Map(), [], {}, [mk(1, "a", "main"), mk(2, "b", "a")]).map((g) => g.id));
+const withBlock = (b, extra = {}) => build([], new Map(), [], {}, [{ repo: "r", title: "x", pr: parsePr(JSON.stringify({ ...base, number: 7, headRefOid: "q", body: b, ...extra })) }])[0].id;
+ok("external with block, UI files, no shots", "incomplete", withBlock(body, { files: [{ path: "src/A.tsx" }] }));
+ok("external with block, front row, no shots", "incomplete", withBlock(fe));
+ok("external plain PR", "ready", withBlock("just a PR", { files: [{ path: "src/A.tsx" }] }));
+ok("orchestrator-style branch without block", "unverified", withBlock("plain", { headRefName: "chore/TU-1_remove_x" }));
+ok("personal branch without block", "ready", withBlock("plain", { headRefName: "feat/live-editor" }));
+const tsOnly = { status: "pr_open", repo: "/x/automations", key: "T", title: "t", prs: [1] };
+const tsPr = (o) => classify(tsOnly, parsePr(JSON.stringify({ ...base, files: [{ path: "src/flags.ts" }], ...o }))).stage;
+ok("frontend repo, .ts only, no shots", "incomplete", tsPr({}));
+ok("frontend repo, .ts only, with shot", "ready", tsPr({ body: body.replace("<!-- validation:end -->", "![a](/a.png)\n<!-- validation:end -->") }));
+ok("backend repo, .ts only", "ready", classify({ ...tsOnly, repo: "/x/billing" }, parsePr(JSON.stringify({ ...base, files: [{ path: "src/a.ts" }] }))).stage);
+ok("stuck task, PR closed", null, classify({ status: "stuck", repo: "/x/r" }, parsePr(JSON.stringify({ ...base, state: "CLOSED" }))));
+ok("stuck task, PR open", "stuck", classify({ status: "stuck", repo: "/x/r" }, parsePr(JSON.stringify({ ...base }))).stage);
 console.log("ok");

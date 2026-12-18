@@ -41,7 +41,7 @@ export default class ReviewQueue extends View {
         const state = JSON.parse(raw);
         const tasks = Array.isArray(state.tasks) ? state.tasks : Object.values(state.tasks);
         // Only tasks that can still change need GitHub.
-        const wanted = tasks.filter((t) => t.prs?.length && ["pr_open", "in_review"].includes(t.status));
+        const wanted = tasks.filter((t) => t.prs?.length && ["pr_open", "in_review", "stuck"].includes(t.status));
         const prs = new Map();
         const todo = [...wanted];
         const worker = async () => {
@@ -59,7 +59,7 @@ export default class ReviewQueue extends View {
         if (this.mode() === "all") {
           const covered = new Set();
           for (const t of tasks) { const s = t.slug || await this.slug(t.repo); for (const n of t.prs ?? []) covered.add(`${s}#${n}`); }
-          const found = await exec("gh", ["search", "prs", "--author", "@me", "--state", "open", "--limit", "60", "--json", "number,repository,title"], { timeout: 60_000 });
+          const found = await exec("gh", ["search", "prs", "--author", "@me", "--state", "open", "--archived=false", "--limit", "60", "--json", "number,repository,title"], { timeout: 60_000 });
           const list = (found.code === 0 ? JSON.parse(found.stdout || "[]") : []).filter((p) => !covered.has(`${p.repository.nameWithOwner}#${p.number}`));
           const queue = [...list];
           const pull = async () => {
