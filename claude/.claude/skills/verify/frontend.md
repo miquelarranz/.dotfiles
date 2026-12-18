@@ -74,6 +74,8 @@ If the env URL does not load, or the shell reports it cannot reach the env, ask 
 
 Run the app from the branch's worktree with the repo's own dev command (`docs/verify.md`, else CLAUDE.md or README, see `backend.md` "Getting the service running"); the **after** state is that URL. For **before**, start the base branch (`origin/<base>`) in a second worktree on another port and open the same path. Use the same data in both. If the app needs backends the machine does not have, that check is not verified, with the reason. Notes on how to start apps on this machine go in the `verify.notes` file.
 
+For a visual change (page, layout, style, component) a browser run with screenshots is expected, not optional. Do not list "visual layout not verified" while Docker and the agent Chrome are available. If the repo has no `docs/verify.md`, work out how to run the app and put a draft of one in your findings.
+
 ## Driving the browser
 
 Load the tools with ToolSearch (`mcp__chrome-devtools__*`: `navigate_page`, `take_screenshot`, `take_snapshot`, `evaluate_script`, `list_console_messages`, `list_network_requests`, `wait_for`, `click`, `fill`, `emulate`, `resize_page`, `screencast_start`/`screencast_stop`).
