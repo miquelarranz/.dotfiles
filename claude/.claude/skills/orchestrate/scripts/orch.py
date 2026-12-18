@@ -930,9 +930,11 @@ def load_prices():
         return {}
 
 
-def session_tokens(project_dir, since=0):
+def session_tokens(project_dir, since=0, only=None):
     tot = {}
     for f in pathlib.Path(project_dir).glob("*.jsonl"):
+        if only and f.stem != only:
+            continue
         if f.stat().st_mtime < since:
             continue
         seen = {}
@@ -975,13 +977,13 @@ def cost_rows(repo, since=0, keys=None, other=True):
     return rows
 
 
-def run_cost_rows(st):
+def run_cost_rows(st, orch_session=None):
     """Per-ticket tokens across every repo of the run, plus the orchestrator's own session folder."""
     rows = {}
     for r in sorted({trepo(st, t) for t in st["tasks"].values()}):
         for k, v in cost_rows(r, st["started"], {t["key"] for t in st["tasks"].values()}, other=False).items():
             rows[f"{k}@{os.path.basename(r)}"] = v
-    rows["(orchestrator session)"] = session_tokens(PROJECTS / slug(st.get("root") or st["repo"]), st["started"])
+    rows["(orchestrator session)" if orch_session else "(all sessions in the start folder, not only the orchestrator; pass --orch-session ID)"] = session_tokens(PROJECTS / slug(st.get("root") or st["repo"]), st["started"], orch_session)
     return rows
 
 
@@ -1423,7 +1425,7 @@ def cmd_cost(a):
         return
     st = load()
     st["started"] = a.since or st["started"]
-    print_cost(run_cost_rows(st))
+    print_cost(run_cost_rows(st, a.orch_session))
 
 
 def main():
@@ -1455,7 +1457,7 @@ def main():
     p.set_defaults(f=cmd_creds)
     p = sp.add_parser("lock"); p.add_argument("name"); p.add_argument("--release", action="store_true")
     p.add_argument("--wait", type=int, default=30, help="minutes to wait for the lock"); p.set_defaults(f=cmd_lock)
-    p = sp.add_parser("cost"); p.add_argument("--repo"); p.add_argument("--since", type=float); p.set_defaults(f=cmd_cost)
+    p = sp.add_parser("cost"); p.add_argument("--repo"); p.add_argument("--since", type=float); p.add_argument("--orch-session", help="session id (transcript file name) of the orchestrator, to count only that conversation"); p.set_defaults(f=cmd_cost)
     a = ap.parse_args()
     RUN_ARG = a.run
     a.f(a)
