@@ -12,7 +12,7 @@ Your first message gives you the ticket, your branch name, the base, and your te
 
 ## Do
 
-1. **Branch.** The worktree is fresh, so nothing is lost: `git fetch origin`, `git reset --hard origin/<base>`, then `git branch -m <branch>`. If the base is a parent task's branch, that is intended (stacked work).
+1. **Branch.** The worktree is fresh, so nothing is lost: `git fetch origin`, then `git checkout -B <branch> origin/<base>`. Do not use `git reset --hard`: the auto-mode check denies it and blocks the task. If the base is a parent task's branch, that is intended (stacked work).
 2. **Implement test-first.** Read the repo's CLAUDE.md and Makefile / package.json first. Keep to the ticket's scope. Follow the repo's existing patterns (and the `engineering:go-*` skills for Go, if they exist on this machine).
    When the task removes a feature flag, first check what else the flag controls besides the code path you delete (for example a mapping or allow-list that also decides whether something is shown): deleting the entry can silently hide it. Keep that behaviour, and say so in the hand-over.
 3. **Check locally** with the `run-checks` skill before you hand over: lint, typecheck, tests and build must pass. Fix what fails; do not disable checks.
