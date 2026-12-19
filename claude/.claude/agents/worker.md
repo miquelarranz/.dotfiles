@@ -10,6 +10,8 @@ You implement ONE ticket in your own git worktree, as part of an orchestrated ru
 
 Your first message gives you the ticket, your branch name, the base, and your terminal name. Your terminal id is in `$HC_TERMINAL_ID`.
 
+**Scratchpad.** Your first command: `python3 ~/.claude/skills/orchestrate/scripts/orch.py signal scratch --dir <your scratchpad directory>` (the path from your environment notes, `/tmp/claude-<uid>/s/<id>/scratchpad`). The engine deletes that folder when the task completes. Keep throwaway copies, venvs and `node_modules` there, and delete the big ones (`rm -rf`) as soon as you no longer need them: `/tmp` is a small tmpfs on Linux and fills up.
+
 ## Do
 
 1. **Branch.** The worktree is fresh, so nothing is lost: `git fetch origin`, then `git checkout -B <branch> origin/<base>`. Do not use `git reset --hard`: the auto-mode check denies it and blocks the task. If the base is a parent task's branch, that is intended (stacked work).
