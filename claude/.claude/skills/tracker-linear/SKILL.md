@@ -12,6 +12,8 @@ Implements the tracker operations in `~/.claude/skills/orchestrate/trackers.md`.
 Linear tools take human-readable references (an identifier like `MIQ-12`, a team key or name, `me` for the authenticated user), so there is rarely a need to look up ids first. Paginated lists return a `cursor`: pass it back while `hasNextPage` is true.
 
 **Statuses.** Linear statuses belong to a team and have a type: `backlog`, `unstarted`, `started`, `completed`, `canceled`. List them once per team with `list_issue_statuses` (`team` is required) and map by name first, then by type:
+**Tool names vary by MCP version.** The calls named below (`get_issue`, `save_issue`, `list_issue_statuses`) may be called `RetrieveEntities`, `ListIssues` (needs a `view`), `UpdateIssue` or `CreateIssue` on the connected server: look them up with ToolSearch. "In Progress" and "In Review" are both type `started`, so `state: {type: "started"}` cannot pick In Review: read the team's states once (`RetrieveEntities` on the Team, field `issueStates`) and pass `state: {id}`. Use `{type: "completed"}` for Done.
+
 - `none` ← any `backlog` or `unstarted` status
 - `in_progress` → "In Progress", else the first `started` status that is not a review status
 - `in_review` → "In Review", else "Code Review", else any `started` status with "review" in its name. **If the team has none** (Linear's default workflow has no review status), `in_review` has nowhere to go: leave the issue In Progress, record it as done (step 4 of move) and tell the user once, in one line, that adding an "In Review" status under Settings → Teams → Workflow would make it visible.
