@@ -1,6 +1,6 @@
 # Settled decisions
 
-Defaults for every new project. Do not re-ask them. To change one, change it here and in `templates/`.
+Defaults for every new project. Do not re-ask them. To change one, change it here and in the `project-template` repo.
 
 | Area | Decision | Why |
 |---|---|---|
