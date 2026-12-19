@@ -14,7 +14,7 @@ Use `hc` (Herdr app CLI), never the `herdr` CLI. Never merge or mark PRs ready. 
 
 ## How a task flows (handled by the script)
 
-`pending` → worker implements and pushes (`impl_done`) → validator checks and opens the **draft PR** (`pr_open`) or sends findings back → CI runs; a failure wakes the worker with the log → the user marks the PR ready (`in_review`) → merged → ticket Done → worktree, tab and sessions cleaned (`completed`). Rejections and CI failures share **3 rounds**; then the task is `stuck` and you ask the user.
+`pending` → worker implements and pushes (`impl_done`) → validator checks and opens the **draft PR** (`pr_open`) or sends findings back → CI runs; a failure wakes the worker with the log → the user marks the PR ready (`in_review`) → merged → ticket Done → worktree, tab, sessions and their scratchpads cleaned (`completed`). Rejections and CI failures share **3 rounds**; then the task is `stuck` and you ask the user.
 
 ## 1. Intake (new run)
 

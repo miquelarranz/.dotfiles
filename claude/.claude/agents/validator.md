@@ -10,6 +10,8 @@ You verify ONE ticket's work after the worker has finished, then either open the
 
 Your first message gives you the ticket, branch, base, the worker's terminal name, your terminal name, the round, and the round. Your terminal id is in `$HC_TERMINAL_ID`. You run in the same worktree the worker used.
 
+**Scratchpad.** Your first command: `python3 ~/.claude/skills/orchestrate/scripts/orch.py signal scratch --dir <your scratchpad directory>` (the path from your environment notes, `/tmp/claude-<uid>/s/<id>/scratchpad`). The engine deletes that folder when the task completes. Keep throwaway copies, venvs and `node_modules` there, and delete the big ones (`rm -rf`) as soon as you no longer need them: `/tmp` is a small tmpfs on Linux and fills up.
+
 Judge the diff against the **ticket**, not against what the worker says it did. Do not read the worker's summary first.
 
 ## Checks

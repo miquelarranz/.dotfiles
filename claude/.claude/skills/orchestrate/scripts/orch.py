@@ -35,7 +35,7 @@ Env: ORCH_DRY=1 prints launches instead of running them.
 import argparse
 import hashlib
 import json
-import os
+import os, shutil
 import pathlib
 import re
 import subprocess
@@ -901,6 +901,30 @@ def delete_env(st, t, out):
     t["env"], t["env_deleted"] = ns, True
 
 
+SCRATCH_RE = re.compile(r"^/tmp/claude-\d+/s/\d+/scratchpad$")
+
+
+def remove_scratch(name, out, t):
+    """Delete the scratchpad a worker/validator reported (label scratch). Only a path of the exact shape
+    /tmp/claude-<uid>/s/<id>/scratchpad is ever removed. Call BEFORE hc_stop (the label dies with the terminal)."""
+    d = hc_get(name)
+    path = (hc_labels(name).get("scratch") if d else None)
+    if not path:
+        return
+    path = os.path.realpath(path)
+    if not SCRATCH_RE.match(path):
+        notify(out, t, "scratch-name", f"{t['id']}: refusing to delete odd scratchpad path {path!r}")
+        return
+    if DRY:
+        print(f"DRY rm -rf {path}")
+        return
+    shutil.rmtree(path, ignore_errors=True)
+    try:
+        os.rmdir(os.path.dirname(path))  # the session folder, only if now empty
+    except OSError:
+        pass
+
+
 def complete(st, t, out):
     """All PRs merged and the ticket Done: free the worktree, tab and sessions."""
     key, wt = t["key"], wt_path(st, t)
@@ -914,6 +938,8 @@ def complete(st, t, out):
             t["status"] = "completed"
             return
     delete_env(st, t, out)
+    remove_scratch(wname(t), out, t)
+    remove_scratch(vname(t), out, t)
     hc_stop(wname(t))
     hc_stop(vname(t))
     if os.path.isdir(wt) and not DRY:
@@ -1220,6 +1246,10 @@ def cmd_signal(a):
         if not a.env:
             sys.exit("env_ready needs --env <name>")
         hc_label(me, env=a.env)
+    elif a.what == "scratch":
+        if not (a.dir and SCRATCH_RE.match(os.path.realpath(a.dir))):
+            sys.exit("scratch needs --dir <your scratchpad directory> (/tmp/claude-<uid>/s/<id>/scratchpad)")
+        hc_label(me, scratch=os.path.realpath(a.dir))
     elif a.what == "needs_user":
         hc_label(me, state="needs_user", ask=str(int(time.time())), note=(a.note or "")[:300])
     elif a.what == "needs_creds":
@@ -1442,8 +1472,8 @@ def main():
     sp.add_parser("status").set_defaults(f=cmd_status)
     p = sp.add_parser("set-ticket", aliases=["set-jira"]); p.add_argument("key"); p.add_argument("to"); p.set_defaults(f=cmd_set_ticket)
     p = sp.add_parser("retry"); p.add_argument("key"); p.add_argument("message"); p.set_defaults(f=cmd_retry)
-    p = sp.add_parser("signal"); p.add_argument("what", choices=["impl_done", "blocked", "pr_open", "reject", "needs_creds", "needs_user", "env_ready", "review_handled"])
-    p.add_argument("--pr"); p.add_argument("--note"); p.add_argument("--env"); p.add_argument("--worker"); p.add_argument("--findings"); p.set_defaults(f=cmd_signal)
+    p = sp.add_parser("signal"); p.add_argument("what", choices=["impl_done", "blocked", "pr_open", "reject", "needs_creds", "needs_user", "env_ready", "review_handled", "scratch"])
+    p.add_argument("--pr"); p.add_argument("--dir"); p.add_argument("--note"); p.add_argument("--env"); p.add_argument("--worker"); p.add_argument("--findings"); p.set_defaults(f=cmd_signal)
     p = sp.add_parser("start"); p.add_argument("request", nargs="?"); p.set_defaults(f=cmd_start)
     p = sp.add_parser("adopt-v1"); p.add_argument("state"); p.add_argument("--out", default="tasks.json"); p.add_argument("--repo")
     p.set_defaults(f=cmd_adopt_v1)
