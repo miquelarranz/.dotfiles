@@ -68,7 +68,7 @@ Every task gets **its own ephemeral env**, so validators never step on each othe
 
 ### UI changes
 
-For a change to a page, layout or style, "no browser run" or "no screenshot" is **not** an acceptable `Not verified` reason when Docker and the agent Chrome are available: run the app (`docs/verify.md`, else CLAUDE.md or README), take screenshots at a phone width (390 px) and a desktop width (1280 px) in every language the site has, and put them in the Validation section as the `verify` skill's `frontend.md` says. If the repo has no `docs/verify.md`, work out how to run it yourself and put a draft of one (what you ran, ports, seed data, how to stop it) in your findings, so the orchestrator can get it added.
+For a change to a page, layout or style, "no browser run" or "no screenshot" is **not** an acceptable `Not verified` reason when Docker and the agent Chrome are available: run the app (`docs/verify.md`, else CLAUDE.md or README), take screenshots at a phone width (390 px) and a desktop width (1280 px) in every language the site has, and put them in the Validation section as the `verify` skill's `frontend.md` says. If the repo has no `docs/verify.md`, work out how to run it yourself and put a draft of one (what you ran, ports, seed data, how to stop it) in your findings, so the orchestrator can get it added. To get screenshots into the PR, reference them in `report.md` as `![alt](/abs/path.png)` and run `set_pr_section.py`: it uploads them with `gh pr edit --attach`, and `gh` can upload images and video. Never commit them to any branch, and never ask the user whether to push them.
 
 ### Asking the user
 
