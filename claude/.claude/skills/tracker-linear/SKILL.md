@@ -14,6 +14,11 @@ Linear tools take human-readable references (an identifier like `MIQ-12`, a team
 **Statuses.** Linear statuses belong to a team and have a type: `backlog`, `unstarted`, `started`, `completed`, `canceled`. List them once per team with `list_issue_statuses` (`team` is required) and map by name first, then by type:
 **Tool names vary by MCP version.** The calls named below (`get_issue`, `save_issue`, `list_issue_statuses`) may be called `RetrieveEntities`, `ListIssues` (needs a `view`), `UpdateIssue` or `CreateIssue` on the connected server: look them up with ToolSearch. "In Progress" and "In Review" are both type `started`, so `state: {type: "started"}` cannot pick In Review: read the team's states once (`RetrieveEntities` on the Team, field `issueStates`) and pass `state: {id}`. Use `{type: "completed"}` for Done.
 
+**Call shapes on that server** (plain strings are rejected):
+- `RetrieveEntities` (`entities:[{type:"Issue", id:"MIQ-12"}]`, `selectByType` for fields such as `title`, `description`, `relations`) takes an identifier and returns the issue's UUID.
+- `UpdateIssue` needs `issue:{id:<UUID>}`; an identifier like `MIQ-12` does not work. `state` is `{id}` or `{type}`, `assignee` is `{id}`. Get your own id with `GetCurrentUser`.
+- `CreateIssue` takes `team:{key}`, `project:{id}` and `relationships:[{isBlockedBy:<UUID>}]`.
+
 - `none` ← any `backlog` or `unstarted` status
 - `in_progress` → "In Progress", else the first `started` status that is not a review status
 - `in_review` → "In Review", else "Code Review", else any `started` status with "review" in its name. **If the team has none** (Linear's default workflow has no review status), `in_review` has nowhere to go: leave the issue In Progress, record it as done (step 4 of move) and tell the user once, in one line, that adding an "In Review" status under Settings → Teams → Workflow would make it visible.
