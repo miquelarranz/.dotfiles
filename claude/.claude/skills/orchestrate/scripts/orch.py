@@ -919,10 +919,9 @@ def remove_scratch(name, out, t):
         print(f"DRY rm -rf {path}")
         return
     shutil.rmtree(path, ignore_errors=True)
-    try:
-        os.rmdir(os.path.dirname(path))  # the session folder, only if now empty
-    except OSError:
-        pass
+    # The rest of the session folder (browser profiles, builds, task output) grows to GBs: remove it too.
+    # The path matched SCRATCH_RE, so its parent is exactly /tmp/claude-<uid>/s/<id>.
+    shutil.rmtree(os.path.dirname(path), ignore_errors=True)
 
 
 def complete(st, t, out):
