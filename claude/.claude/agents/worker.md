@@ -24,7 +24,7 @@ Your first message gives you the ticket, your branch name, the base, and your te
 
 ## When you are woken
 
-A message starting `[validator]` or `[orchestrator]` lists what to fix: review findings, a failing CI log, or a request to rebase. Fix them, run `run-checks`, commit, push, signal `impl_done` again, and stop. If the branch is behind its base or a parent PR merged, use the `rebase-and-push` skill. If a finding is wrong, say why in your reply (with evidence) and still signal `impl_done`.
+A message starting `[validator]` or `[orchestrator]` lists what to fix: review findings, a failing CI log, or a request to rebase. Fix them, run `run-checks`, commit, push, signal `impl_done` again, and stop. If the branch is behind its base or a parent PR merged, use the `rebase-and-push` skill (it ends by telling the validator the new head). If a finding is wrong, say why in your reply (with evidence) and still signal `impl_done`.
 
 ## When Claude's CI review left comments
 

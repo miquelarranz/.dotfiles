@@ -18,4 +18,5 @@ Only for **your own task branch** (`feat|fix|chore/<KEY>_...`), never `main`, `m
 5. Push with a lease pinned to what you fetched, so you never overwrite commits you have not seen:
    `git push --force-with-lease=<branch>:$(git rev-parse origin/<branch>) origin HEAD:<branch>`
    If it is rejected, someone else pushed: `git fetch`, look at `git log HEAD..origin/<branch>`, and stop and report rather than retrying with a plain force.
-6. After a rebase of a PR whose base changed, the orchestrator retargets the PR; you do not need to run `gh pr edit` unless asked.
+6. Worker: after a successful push, tell the task's validator the branch moved, so it re-checks the new commit and not the old one: `hc send <validator terminal name> "[worker] rebased and pushed; head is now $(git rev-parse --short HEAD), re-validate it"` (`orch.py status` lists the terminal; skip if there is no validator yet).
+7. After a rebase of a PR whose base changed, the orchestrator retargets the PR; you do not need to run `gh pr edit` unless asked.
