@@ -49,6 +49,7 @@ import hc_tab  # noqa: E402
 
 DRY = bool(os.environ.get("ORCH_DRY"))
 MAX_ROUNDS = 3
+REMIND = 30 * 60  # how often something that waits on the user is said again
 STALL = 20 * 60  # seconds a worker/validator task can sit without any change before the orchestrator is woken to look
 IDLE = 180  # seconds a worker must sit idle (turn finished, nothing new pushed) before it is nudged to signal
 SETTLE = 180  # seconds a pushed fix must stay unchanged before the engine treats a silent worker as done
@@ -509,6 +510,25 @@ def notify(out, t, code, msg):
     out["notify"].append({"key": t.get("id") or t["key"], "code": code, "message": msg})
 
 
+def remind(out, t, code, msg):
+    """Something only the user can unblock: say it now, then again every REMIND seconds until it is answered."""
+    t.setdefault("asking", []).append(code)
+    since = t.setdefault("waiting", {}).setdefault(code, time.time())
+    n = int((time.time() - since) // REMIND)
+    if n:
+        notify(out, t, f"{code}-r{n}", f"Still waiting on you ({n * REMIND // 60} min). {msg}")
+    else:
+        notify(out, t, code, msg)
+
+
+def forget_answered(t):
+    """Drop reminders that were not asked again on this pass, so the same question can be raised again later."""
+    asking = t.pop("asking", [])
+    for code in [c for c in t.get("waiting", {}) if c not in asking]:
+        del t["waiting"][code]
+        t["notified"] = [c for c in t.get("notified", []) if c != code and not c.startswith(f"{code}-r")]
+
+
 def want_ticket(st, out, t, to):
     """Ask for a tracker transition. A ticket can span several repos (several tasks): it goes to In Review only when
     all its tasks are in review, and to Done only when all of them are merged and none is on hold."""
@@ -528,8 +548,9 @@ def want_ticket(st, out, t, to):
 
 def stuck(out, t, why):
     t["status"] = "stuck"
-    notify(out, t, f"stuck-{t['round']}", f"{why} (after {t['round']} failed rounds). "
-           f"Use `orch.py retry {t.get('id') or t['key']} \"<guidance>\"` to continue.")
+    t["stuck_why"] = (f"{t['key']}: {why} (after {t['round']} failed rounds). "
+                      f"Use `orch.py retry {t.get('id') or t['key']} \"<guidance>\"` to continue.")
+    notify(out, t, f"stuck-{t['round']}", t["stuck_why"])
 
 
 def parent_state(st, t):
@@ -564,6 +585,12 @@ def retarget(st, t, out):
     for n in t.get("prs", []):
         sh(["gh", "pr", "edit", str(n), "--base", base], cwd=repo)
     sh(["git", "fetch", "origin"], cwd=wt)
+    remote = sh(["git", "rev-parse", f"origin/{t['branch']}"], cwd=wt).stdout.strip()
+    head = sh(["git", "rev-parse", "HEAD"], cwd=wt).stdout.strip()
+    if head != remote or sh(["git", "status", "--porcelain", "--untracked-files=no"], cwd=wt).stdout.strip():
+        notify(out, t, f"retarget-waiting-{remote[:7]}", f"{t['key']}: its parent merged, but the worktree has local or "
+               f"unpushed work, so I have not rebased it onto {base} yet.")
+        return
     r = sh(["git", "rebase", "--onto", f"origin/{base}", t["fork_point"]], cwd=wt)
     if r.returncode:
         sh(["git", "rebase", "--abort"], cwd=wt)
@@ -571,7 +598,12 @@ def retarget(st, t, out):
         notify(out, t, "rebase-conflict", f"Rebasing {t['key']} onto {base} conflicts. PR base was retargeted, "
                f"the branch was not changed. Resolve it or `retry` with guidance.")
         return
-    sh(["git", "push", "--force-with-lease", "origin", t["branch"]], cwd=wt)
+    push = sh(["git", "push", f"--force-with-lease={t['branch']}:{remote}", "origin", t["branch"]], cwd=wt)
+    if push.returncode:
+        sh(["git", "reset", "--keep", head], cwd=wt)  # undo the rebase, so the next pass can start over
+        notify(out, t, f"retarget-push-failed-{remote[:7]}", f"{t['key']} was rebased onto {base} but the push failed: "
+               f"{push.stderr.strip()[-200:]}")
+        return
     t["retargeted"] = True
 
 
@@ -732,8 +764,8 @@ def pr_phase(st, t, out):
                 stuck(out, t, "CI keeps failing")
                 return
             t["status"] = "implementing"
-            wake_worker(st, t, f"[orchestrator] CI failed on PR #{p['number']}. Fix it, commit, push, then set your "
-                           f"label state=impl_done. Failing log:\n{failing_logs(st, t)}")
+            wake_worker(st, t, f"[orchestrator] CI failed on PR #{p['number']}. Fix it, commit and push. "
+                           f"Failing log:\n{failing_logs(st, t)}")
             return
     ready = [p for p in open_ if not p["isDraft"]]
     if ready and t["status"] == "in_review":
@@ -782,14 +814,14 @@ def tick(st):
                     t["status"] = "in_review"
                     hc_label(w, state="idle")
                 elif wl.get("state") == "needs_user":
-                    notify(out, t, f"needs-user-{wl.get('ask', '0')}",
+                    remind(out, t, f"needs-user-{wl.get('ask', '0')}",
                            f"The worker of {key} needs your input: {wl.get('note', '')} (more context: `hc read {w}`). "
                            f"Ask the user, then wake it with the answer: `hc label {w} state=working` and "
                            f"`hc send {w} \"[orchestrator] <answer>\"`.")
                 elif w not in live and not DRY:
                     notify(out, t, "worker-gone", f"The worker terminal for {key} is gone without finishing.")
                 elif wl.get("state") == "blocked":
-                    notify(out, t, f"blocked-{t['round']}", f"The worker of {key} reported it is blocked: read why with `hc read {w}`.")
+                    remind(out, t, f"blocked-{t['round']}", f"The worker of {key} reported it is blocked: read why with `hc read {w}`.")
                 want_ticket(st, out, t, "in_progress")
                 watch_stall(st, t, out)
             elif s == "validating":
@@ -799,12 +831,12 @@ def tick(st):
                 if labels.get("env"):
                     t["env"] = labels["env"]  # the task's own ephemeral env, created by its validator
                 if state == "needs_creds":
-                    notify(out, t, f"needs-creds-{labels.get('ask', '0')}",
+                    remind(out, t, f"needs-creds-{labels.get('ask', '0')}",
                            f"The validator of {key} needs test credentials: {labels.get('note', '')}. "
                            f"Ask the user, store them with `orch.py creds set --stdin`, then wake it: "
                            f"`hc label {v} state=working` and `hc send {v} \"[orchestrator] credentials stored, continue\"`.")
                 elif state == "needs_user":
-                    notify(out, t, f"needs-user-{labels.get('ask', '0')}",
+                    remind(out, t, f"needs-user-{labels.get('ask', '0')}",
                            f"The validator of {key} needs your input: {labels.get('note', '')} "
                            f"(more context: `hc read {v}`). Ask the user, then wake it with the answer: "
                            f"`hc label {v} state=working` and `hc send {v} \"[orchestrator] <answer>\"`.")
@@ -816,6 +848,8 @@ def tick(st):
                     notify(out, t, "validator-gone", f"The validator terminal for {key} is gone without a verdict.")
                 want_ticket(st, out, t, "in_progress")
                 watch_stall(st, t, out)
+            elif s == "stuck":
+                remind(out, t, f"stuck-{t['round']}", t.get("stuck_why") or f"{t['key']} is stuck.")
             elif s in ("pr_open", "in_review"):
                 pr_phase(st, t, out)
             elif s == "merged":
@@ -826,6 +860,7 @@ def tick(st):
                     complete(st, t, out)
         except Exception as e:  # keep the watch alive; tell the LLM once
             notify(out, t, "engine-error", f"{type(e).__name__}: {e}")
+        forget_answered(t)
     if all(t["status"] == "completed" for t in tasks.values()):
         out["finished"] = True
     return out
@@ -1217,7 +1252,7 @@ def cmd_set_ticket(a):
 def cmd_retry(a):
     st = load()
     t = find_task(st, a.key)
-    t["round"], t["status"], t["notified"] = 0, "implementing", []
+    t["round"], t["status"], t["notified"], t["waiting"] = 0, "implementing", [], {}
     last = f"\nThe validator's last findings were:\n{t['last_findings']}" if t.get("last_findings") else ""
     wake_worker(st, t, f"[orchestrator] The user says: {a.message}{last}")
     save(st)

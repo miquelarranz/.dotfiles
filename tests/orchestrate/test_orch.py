@@ -390,6 +390,107 @@ class Secrets(Base):
         self.assertEqual(os.stat(orch.CRED_FILE).st_mode & 0o777, 0o600)
 
 
+class Retarget(Base):
+    def child(self):
+        parent = task("AB-1", status="merged")
+        child = task("AB-2", parents=["AB-1"], stacked_on=parent["branch"], fork_point="f0", prs=[9])
+        self.worktree(parent)
+        self.worktree(child)
+        self.w.reply(f"git rev-parse origin/{child['branch']}", "head1\n")
+        self.w.reply("git rev-parse HEAD", "head1\n")
+        return state(parent, child, bases={self.tmp.name: "main"}), child
+
+    def test_pushes_with_a_pinned_lease(self):
+        st, t = self.child()
+        orch.retarget(st, t, out())
+        self.assertTrue(self.w.ran(f"git push --force-with-lease={t['branch']}:head1"))
+        self.assertTrue(t["retargeted"])
+
+    def test_a_failed_push_is_reported_undone_and_retried(self):
+        st, t = self.child()
+        self.w.reply("git push", code=1, stderr="rejected")
+        o = out()
+        orch.retarget(st, t, o)
+        self.assertFalse(t.get("retargeted"))
+        self.assertTrue(self.w.ran("git reset --keep head1"))
+        self.assertEqual(o["notify"][0]["code"], "retarget-push-failed-head1")
+
+    def test_leaves_unpushed_work_alone_and_says_so(self):
+        st, t = self.child()
+        self.w.reply("git rev-parse HEAD", "local\n")
+        o = out()
+        orch.retarget(st, t, o)
+        self.assertFalse(self.w.ran("git rebase"))
+        self.assertEqual(o["notify"][0]["code"], "retarget-waiting-head1")
+
+
+class Waiting(Base):
+    """Anything waiting on the user is said again until it is answered."""
+
+    def later(self, t):
+        for code in t["waiting"]:
+            t["waiting"][code] -= orch.REMIND + 1
+
+    def assert_repeats(self, st, t):
+        first = orch.tick(st)["notify"]
+        self.assertEqual(len(first), 1)
+        self.assertEqual(orch.tick(st)["notify"], [])
+        self.later(t)
+        again = orch.tick(st)["notify"]
+        self.assertEqual(len(again), 1)
+        self.assertIn("Still waiting on you", again[0]["message"])
+        self.assertEqual(orch.tick(st)["notify"], [])
+
+    def test_validator_question(self):
+        self.w.live.update({"w", "v"})
+        self.w.labels["v"] = {"state": "needs_user", "ask": "1", "note": "which env?"}
+        t = task(status="validating")
+        self.assert_repeats(state(t), t)
+
+    def test_validator_credentials(self):
+        self.w.live.update({"w", "v"})
+        self.w.labels["v"] = {"state": "needs_creds", "ask": "1"}
+        t = task(status="validating")
+        self.assert_repeats(state(t), t)
+
+    def test_worker_question_and_blocked(self):
+        for label in ({"state": "needs_user", "ask": "1"}, {"state": "blocked"}):
+            self.w.live.add("w")
+            self.w.labels["w"] = dict(label)
+            t = task(status="implementing")
+            self.assert_repeats(state(t), t)
+
+    def test_stuck_task(self):
+        t = task(status="validating", round=2)
+        o = out()
+        orch.handle_reject(state(t), t, o, {})
+        st = state(t)
+        self.assertEqual(orch.tick(st)["notify"], [])
+        self.later(t)
+        self.assertIn("Still waiting on you", orch.tick(st)["notify"][0]["message"])
+
+    def test_answered_question_stops_repeating(self):
+        self.w.live.update({"w", "v"})
+        self.w.labels["v"] = {"state": "needs_user", "ask": "1"}
+        t = task(status="validating")
+        orch.tick(state(t))
+        self.w.labels["v"]["state"] = "working"
+        self.later(t)
+        self.assertEqual(orch.tick(state(t))["notify"], [])
+
+
+class Messages(Base):
+    def test_ci_failure_message_names_one_way_to_hand_over(self):
+        self.w.live.add("w")
+        pr = {"number": 7, "state": "OPEN", "isDraft": True, "headRefOid": "abc", "baseRefName": "main",
+              "headRefName": "feat/AB-1_thing", "title": "AB-1", "statusCheckRollup": [{"conclusion": "FAILURE"}]}
+        self.w.reply("gh pr list", json.dumps([pr]))
+        t = task(status="pr_open")
+        orch.pr_phase(state(t), t, out())
+        self.assertNotIn("label state=", self.w.sent[0][1])
+        self.assertIn("signal impl_done", self.w.sent[0][1])
+
+
 class Permissions(unittest.TestCase):
     def test_no_role_may_merge_mark_ready_or_force_push(self):
         for deny in (orch.WORKER_DENY, orch.VALIDATOR_DENY, orch.ORCH_DENY):
