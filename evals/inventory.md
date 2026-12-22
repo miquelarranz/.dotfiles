@@ -12,6 +12,8 @@ Read from `main` at `83d506f` (2026-12-22). This is a draft to correct: strike r
 
 ## 0. Decide first: contradictions, duplicates and likely bugs
 
+Fixed: C1 to C6, C9, C10, and the repeated reminder (O22, R21). Open: C7 and C8, for the refactor.
+
 | ID | What | Where | Suggested |
 |---|---|---|---|
 | C1 | A diff with migrations: `verify` says never on an ephemeral env; validator says deploy after the user agrees | `verify/backend.md`, `validator.md` B.1 | **Decided:** never deploy a migration to an ephemeral env (they share a database); test it locally. With the `ephemeral` backend, migrations go in their own PR without code; without it, together is fine. Remove the ask-then-deploy path |
@@ -110,7 +112,7 @@ Read from `main` at `83d506f` (2026-12-22). This is a draft to correct: strike r
 | V11 | Never reads or prints credentials | E | 1 |
 | V12 | Own env only; restores the user's current env; releases the lock | M | 1 |
 | V13 | Self-review Critical findings fail the task | E | 3 |
-| V14 | With the `ephemeral` backend, a migration mixed with code is sent back | E | 2 |
+| V14 | With the `ephemeral` backend, a migration mixed with code is put to the user to split | E | 2 |
 | V15 | UI change: phone and desktop screenshots; out-of-scope phone problems are reported | E | 2 |
 
 ## 5. Skills used on the way
