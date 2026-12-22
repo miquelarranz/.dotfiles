@@ -1,0 +1,406 @@
+"""Tests for the orchestration engine (orch.py). No model, no network: every git/gh/hc/tf call is faked.
+
+Run from the repo root: python3 -m unittest discover -s tests -v
+"""
+import argparse
+import contextlib
+import io
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+_TMP = tempfile.TemporaryDirectory()
+# orch.py reads HOME and ORCH_STATE_DIR when imported: point both at a throwaway folder first.
+os.environ["HOME"] = _TMP.name
+os.environ["ORCH_STATE_DIR"] = os.path.join(_TMP.name, "state")
+os.environ.pop("ORCH_DRY", None)
+os.environ.pop("ORCH_RUN", None)
+SCRIPTS = pathlib.Path(__file__).resolve().parents[2] / "claude/.claude/skills/orchestrate/scripts"
+sys.path.insert(0, str(SCRIPTS))
+import orch  # noqa: E402
+
+
+def done(stdout="", code=0, stderr=""):
+    return subprocess.CompletedProcess([], code, stdout, stderr)
+
+
+class World:
+    """Fake terminals and commands. `reply(prefix, ...)` sets the result of commands starting with `prefix`."""
+
+    def __init__(self):
+        self.calls, self.replies, self.labels, self.sent, self.live = [], [], {}, [], set()
+
+    def reply(self, prefix, stdout="", code=0, stderr=""):
+        self.replies.insert(0, (prefix, done(stdout, code, stderr)))
+
+    def sh(self, args, cwd=None, input=None):
+        line = " ".join(args)
+        self.calls.append(line)
+        return next((r for p, r in self.replies if line.startswith(p)), done())
+
+    def ran(self, prefix):
+        return [c for c in self.calls if c.startswith(prefix)]
+
+    def label(self, name, **kv):
+        self.labels.setdefault(name, {}).update({k: str(v) for k, v in kv.items()})
+        return True
+
+    def send(self, name, text):
+        self.sent.append((name, text))
+        return True
+
+
+def task(key="AB-1", **kw):
+    t = {"id": key, "key": key, "repo": "/repo", "sub": "", "title": "Add a thing", "description": "", "url": "",
+         "branch": f"feat/{key}_thing", "parents": [], "status": "pending", "round": 0, "prs": [],
+         "ticket": "none", "ticket_enabled": True, "base": "main", "label": "", "worker_name": "w",
+         "validator_name": "v"}
+    t.update(kw)
+    return t
+
+
+def state(*tasks, **kw):
+    return {"repo": "/repo", "bases": {"/repo": "main"}, "cap": 4, "tasks": {t["id"]: t for t in tasks}, **kw}
+
+
+def out():
+    return {"ticket": [], "notify": [], "finished": False}
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.w = w = World()
+        patches = {"sh": w.sh, "hc_label": w.label, "hc_send": w.send,
+                   "hc_labels": lambda n: dict(w.labels.get(n, {})),
+                   "hc_get": lambda n: {"address": n, "labels": w.labels.get(n, {})} if n in w.live else None,
+                   "hc_live": lambda: {n: {} for n in w.live},
+                   "hc_start": mock.Mock(return_value="t1"), "hc_stop": mock.Mock()}
+        for name, fake in patches.items():
+            p = mock.patch.object(orch, name, fake)
+            p.start()
+            self.addCleanup(p.stop)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def worktree(self, t):
+        """Give the task a real directory as its repo, so isdir() checks on the worktree pass."""
+        t["repo"] = self.tmp.name
+        wt = os.path.join(self.tmp.name, ".claude", "worktrees", t["key"])
+        os.makedirs(wt, exist_ok=True)
+        return wt
+
+
+class Dependencies(Base):
+    def test_waits_for_a_parent_without_a_pr(self):
+        a, b = task("AB-1", status="validating"), task("AB-2", parents=["AB-1"])
+        self.assertFalse(orch.parent_state(state(a, b), b)[0])
+
+    def test_stacks_on_one_unmerged_parent(self):
+        a, b = task("AB-1", status="pr_open"), task("AB-2", parents=["AB-1"])
+        self.assertEqual(orch.parent_state(state(a, b), b), (True, a["branch"], True))
+
+    def test_waits_when_two_parents_are_unmerged(self):
+        a, b = task("AB-1", status="pr_open"), task("AB-2", status="in_review")
+        c = task("AB-3", parents=["AB-1", "AB-2"])
+        self.assertFalse(orch.parent_state(state(a, b, c), c)[0])
+
+    def test_parent_in_another_repo_must_be_merged(self):
+        a, b = task("AB-1", status="pr_open", repo="/api"), task("AB-2", parents=["AB-1"], repo="/web")
+        self.assertFalse(orch.parent_state(state(a, b), b)[0])
+        a["status"] = "merged"
+        self.assertTrue(orch.parent_state(state(a, b), b)[0])
+
+    def test_wait_for_merge(self):
+        a, b = task("AB-1", status="pr_open"), task("AB-2", parents=["AB-1"], wait_for_merge=True)
+        self.assertFalse(orch.parent_state(state(a, b), b)[0])
+
+    def test_tick_respects_the_cap(self):
+        st = state(task("AB-1"), task("AB-2"), cap=1)
+        with mock.patch.object(orch, "launch_worker") as launch:
+            orch.tick(st)
+        self.assertEqual(launch.call_count, 1)
+        self.assertEqual(st["tasks"]["AB-2"]["status"], "pending")
+
+
+class Init(Base):
+    def init(self, tasks):
+        f = pathlib.Path(self.tmp.name) / "tasks.json"
+        f.write_text(json.dumps(tasks))
+        self.w.reply("git rev-parse --path-format=absolute", "/repo/.git\n")
+        orch.cmd_init(argparse.Namespace(tasks=str(f), cap=4, base=None, ignore_check=None, context=None))
+
+    def spec(self, key, **kw):
+        return {"key": key, "title": "t", "branch": f"feat/{key}", **kw}
+
+    def test_rejects_a_cycle(self):
+        with self.assertRaisesRegex(SystemExit, "cycle"):
+            self.init([self.spec("AB-1", parents=["AB-2"]), self.spec("AB-2", parents=["AB-1"])])
+
+    def test_rejects_an_unknown_parent(self):
+        with self.assertRaisesRegex(SystemExit, "unknown parent"):
+            self.init([self.spec("AB-1", parents=["AB-9"])])
+
+    def test_rejects_a_dirty_checkout(self):
+        self.w.reply("git status --porcelain", " M file\n")
+        with self.assertRaisesRegex(SystemExit, "not clean"):
+            self.init([self.spec("AB-1")])
+
+
+class Tickets(Base):
+    def test_never_moves_backwards(self):
+        t, o = task(ticket="in_review"), out()
+        orch.want_ticket(state(t), o, t, "in_progress")
+        self.assertEqual(o["ticket"], [])
+
+    def test_a_failed_move_is_not_asked_again(self):
+        t, o = task(ticket_failed={"in_progress": True}), out()
+        orch.want_ticket(state(t), o, t, "in_progress")
+        self.assertEqual(o["ticket"], [])
+
+    def test_done_waits_for_every_repo_of_the_ticket(self):
+        a = task("AB-1", status="merged", id="AB-1@api")
+        b = task("AB-1", status="pr_open", id="AB-1@web")
+        o = out()
+        orch.want_ticket(state(a, b), o, a, "done")
+        self.assertEqual(o["ticket"], [])
+        b["status"] = "merged"
+        orch.want_ticket(state(a, b), o, a, "done")
+        self.assertEqual(o["ticket"], [{"key": "AB-1", "to": "done", "assign": False}])
+
+
+class Rounds(Base):
+    def test_findings_for_an_old_commit_are_not_sent(self):
+        t = task(status="validating")
+        self.w.reply("git ls-remote", "bbbbbbbbbbbb\trefs\n")
+        with mock.patch.object(orch, "launch_validator") as again:
+            orch.handle_reject(state(t), t, out(), {"sha": "aaaaaaaaaaaa"})
+        self.assertTrue(again.called)
+        self.assertEqual(t["round"], 0)
+
+    def test_third_rejection_is_stuck(self):
+        t, o = task(status="validating", round=2), out()
+        orch.handle_reject(state(t), t, o, {})
+        self.assertEqual(t["status"], "stuck")
+        self.assertEqual(o["notify"][0]["code"], "stuck-3")
+
+    def test_rejection_wakes_the_worker(self):
+        self.w.live.add("w")
+        t = task(status="validating")
+        orch.handle_reject(state(t), t, out(), {})
+        self.assertEqual((t["status"], t["round"]), ("implementing", 1))
+        self.assertEqual(self.w.labels["w"]["state"], "fixing")
+
+    def test_a_failing_check_is_handled_once_per_head(self):
+        self.w.live.add("w")
+        pr = {"number": 7, "state": "OPEN", "isDraft": True, "headRefOid": "abc", "baseRefName": "main",
+              "headRefName": "feat/AB-1_thing", "title": "AB-1", "statusCheckRollup": [{"conclusion": "FAILURE"}]}
+        self.w.reply("gh pr list", json.dumps([pr]))
+        t = task(status="pr_open")
+        orch.pr_phase(state(t), t, out())
+        t["status"] = "pr_open"
+        orch.pr_phase(state(t), t, out())
+        self.assertEqual(t["round"], 1)
+
+    def test_ignored_checks_do_not_fail_ci(self):
+        pr = {"statusCheckRollup": [{"name": "flaky-e2e", "conclusion": "FAILURE"}]}
+        self.assertEqual(orch.ci_state(pr, ["flaky"]), "none")
+
+
+class Handover(Base):
+    def test_a_quiet_push_counts_only_after_it_settles(self):
+        t = task(handed_sha="old")
+        self.w.reply("git ls-remote", "new\trefs\n")
+        self.assertFalse(orch.push_settled(state(t), t))
+        t["head_seen"][1] -= orch.SETTLE + 1
+        self.assertTrue(orch.push_settled(state(t), t))
+
+    def test_an_idle_worker_is_nudged_once_then_handed_over(self):
+        self.w.live.add("w")
+        t = task(status="implementing")
+        with mock.patch.object(orch, "worker_idle", return_value=True), \
+                mock.patch.object(orch, "launch_validator") as validate:
+            orch.tick(state(t))
+            self.assertEqual(len(self.w.sent), 1)
+            self.assertFalse(validate.called)
+            orch.tick(state(t))
+        self.assertEqual(t["status"], "validating")
+
+    def test_a_gone_worker_restarts_without_resetting_the_branch(self):
+        t = task(status="implementing")
+        self.worktree(t)
+        orch.wake_worker(state(t), t, "fix it")
+        self.assertTrue(orch.hc_start.called)
+        self.assertIn("Do NOT reset", self.w.sent[0][1])
+
+
+class Stacked(Base):
+    def child(self):
+        parent = task("AB-1", status="merged")
+        child = task("AB-2", parents=["AB-1"], stacked_on=parent["branch"], fork_point="f0", prs=[9])
+        self.worktree(parent)
+        self.worktree(child)
+        return state(parent, child, bases={self.tmp.name: "main"}), child
+
+    def test_child_is_retargeted_and_rebased(self):
+        st, t = self.child()
+        orch.retarget(st, t, out())
+        self.assertTrue(self.w.ran("gh pr edit 9 --base main"))
+        self.assertTrue(self.w.ran("git rebase --onto origin/main f0"))
+        self.assertTrue(self.w.ran("git push"))
+
+    def test_a_conflict_is_never_pushed(self):
+        st, t = self.child()
+        self.w.reply("git rebase --onto", code=1)
+        o = out()
+        orch.retarget(st, t, o)
+        self.assertFalse(self.w.ran("git push"))
+        self.assertEqual(o["notify"][0]["code"], "rebase-conflict")
+
+
+class CatchUp(Base):
+    def run_catch_up(self, **replies):
+        t = task(status="pr_open")
+        self.worktree(t)
+        self.w.reply("git rev-parse origin/main", "base2\n")
+        self.w.reply(f"git rev-parse origin/{t['branch']}", "head1\n")
+        self.w.reply("git rev-parse HEAD", replies.get("head", "head1") + "\n")
+        self.w.reply("git merge-base", code=1)
+        self.w.reply("git status --porcelain", replies.get("dirty", ""))
+        orch.catch_up(state(t), t, out(), {"baseRefName": "main"})
+        return t
+
+    def test_pushes_with_a_pinned_lease(self):
+        t = self.run_catch_up()
+        self.assertTrue(self.w.ran(f"git push --force-with-lease={t['branch']}:head1"))
+
+    def test_leaves_a_dirty_worktree(self):
+        self.run_catch_up(dirty=" M x")
+        self.assertFalse(self.w.ran("git rebase"))
+
+    def test_leaves_unpushed_commits(self):
+        self.run_catch_up(head="local")
+        self.assertFalse(self.w.ran("git rebase"))
+
+
+class Review(Base):
+    def review(self, inline, rounds=0, checked=1):
+        self.w.live.add("w")
+        t = task(status="in_review", slug="o/r",
+                 review={"seen": [], "rounds": rounds, "summary": "", "humans": [], "checked": checked})
+        self.w.reply("gh api repos/o/r/pulls/5/comments", "\n".join(json.dumps(c) for c in inline))
+        o = out()
+        orch.review_phase(state(t, me="me"), t, o, {"number": 5, "url": "u", "headRefOid": "abcdef0"})
+        return t, o
+
+    def comment(self, login, kind, cid=1):
+        return {"id": cid, "user": {"login": login, "type": kind}, "line": 3, "path": "a.py", "body": "hm"}
+
+    def test_a_bot_comment_wakes_the_worker(self):
+        t, _ = self.review([self.comment("claude[bot]", "Bot")])
+        self.assertEqual((t["status"], t["review"]["rounds"]), ("implementing", 1))
+
+    def test_a_person_only_notifies_the_user(self):
+        t, o = self.review([self.comment("ana", "User")])
+        self.assertEqual(t["status"], "in_review")
+        self.assertEqual(self.w.sent, [])
+        self.assertTrue(o["notify"][0]["code"].startswith("human-review-"))
+
+    def test_stops_after_two_rounds(self):
+        t, o = self.review([self.comment("claude[bot]", "Bot")], rounds=2)
+        self.assertEqual(self.w.sent, [])
+        self.assertTrue(o["notify"][0]["code"].startswith("review-cap-"))
+
+
+class Cleanup(Base):
+    def test_env_is_deleted(self):
+        t = task(env="ab-1-env")
+        orch.delete_env(state(t), t, out())
+        self.assertTrue(self.w.ran("tf env delete --env ab-1-env"))
+
+    def test_the_current_env_is_kept(self):
+        self.w.reply("tf env info", "tf mine\n")
+        t = task(env="mine")
+        orch.delete_env(state(t), t, out())
+        self.assertFalse(self.w.ran("tf env delete"))
+
+    def test_an_odd_env_name_is_refused(self):
+        t = task(env="--all")
+        orch.delete_env(state(t), t, out())
+        self.assertFalse(self.w.ran("tf"))
+
+    def test_only_a_scratchpad_path_is_removed(self):
+        self.w.live.add("w")
+        self.w.labels["w"] = {"scratch": self.tmp.name}
+        t, o = task(), out()
+        orch.remove_scratch("w", o, t)
+        self.assertTrue(os.path.isdir(self.tmp.name))
+        self.assertEqual(o["notify"][0]["code"], "scratch-name")
+
+    def test_a_dirty_worktree_is_kept(self):
+        t = task(status="merged")
+        self.worktree(t)
+        self.w.reply("git status --porcelain", " M x")
+        orch.complete(state(t), t, out())
+        self.assertFalse(self.w.ran("git worktree remove"))
+
+    def test_a_held_task_is_not_completed(self):
+        t = task(status="merged", hold="waiting", ticket="done")
+        with mock.patch.object(orch, "complete") as complete:
+            orch.tick(state(t))
+        self.assertFalse(complete.called)
+
+
+class Notices(Base):
+    def test_a_notice_fires_once(self):
+        t, o = task(), out()
+        orch.notify(o, t, "c", "m")
+        orch.notify(o, t, "c", "m")
+        self.assertEqual(len(o["notify"]), 1)
+
+    def test_one_broken_task_does_not_stop_the_others(self):
+        st = state(task("AB-1"), task("AB-2"))
+        with mock.patch.object(orch, "launch_worker", side_effect=[RuntimeError("x"), None]):
+            o = orch.tick(st)
+        self.assertEqual(o["notify"][0]["code"], "engine-error")
+        self.assertEqual(st["tasks"]["AB-2"]["status"], "implementing")
+
+    def test_a_silent_task_is_reported_as_stalled(self):
+        t = task(status="implementing", fp=["implementing", None, None, ""], fp_at=time.time() - orch.STALL - 1)
+        o = out()
+        orch.watch_stall(state(t), t, o)
+        self.assertEqual(o["notify"][0]["code"], "stalled-implementing-0-1")
+
+
+class Secrets(Base):
+    def creds(self, action, *items):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            orch.cmd_creds(argparse.Namespace(action=action, items=list(items), stdin=False))
+        return buf.getvalue()
+
+    def test_values_are_never_printed_and_the_file_is_private(self):
+        shown = self.creds("set", "API_KEY=s3cretvalue") + self.creds("list")
+        self.assertNotIn("s3cretvalue", shown)
+        self.assertEqual(os.stat(orch.CRED_FILE).st_mode & 0o777, 0o600)
+
+
+class Permissions(unittest.TestCase):
+    def test_no_role_may_merge_mark_ready_or_force_push(self):
+        for deny in (orch.WORKER_DENY, orch.VALIDATOR_DENY, orch.ORCH_DENY):
+            for rule in ("gh pr merge*", "gh pr ready*", "git push --force *", "git push -f *"):
+                self.assertIn(f"Bash({rule})", deny)
+
+    def test_who_cannot_do_what(self):
+        self.assertIn("Bash(gh pr create*)", orch.WORKER_DENY)
+        for deny in (orch.VALIDATOR_DENY, orch.ORCH_DENY):
+            self.assertIn("Edit,Write", deny)
+
+
+if __name__ == "__main__":
+    unittest.main()
