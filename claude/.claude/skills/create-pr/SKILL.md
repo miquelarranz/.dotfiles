@@ -21,7 +21,7 @@ Use when you need to open a **draft GitHub PR** from the current branch changes.
 3. **Push the branch** to the remote if not already pushed.
 4. **Get repository info** with `git remote -v` for the exact owner and repo (mind the capitalisation, "Typeform" not "typeform").
 5. **Ticket key (optional).** Look for a key in the branch name (pattern `[A-Z]+-\d+`, e.g. `TU-1234`).
-   - Found: use it. Its link is `https://<tracker.site>/browse/<KEY>` where `tracker.site` comes from `~/.claude/machine.json` (jq `.tracker.site`). If there is no tracker site, show the key without a link.
+   - Found: use it. Its link is the ticket's real URL, as you were given it (the `Link:` line of a ticket brief, or the URL your tracker returns). Never build a URL from the key; without one, show the key without a link.
    - Not found, and the repo owner is `Typeform`: use `NOJIRA-123` (that organisation's convention).
    - Not found anywhere else: **no ticket**. Omit the ticket line and the scope.
 6. **Title** in conventional commit format: `<type>(<scope>): <short summary>` (`<type>`: feat|fix|docs|style|refactor|test|chore; `<scope>`: the ticket key; summary <= 50 chars). With no ticket: `<type>: <short summary>`.
@@ -29,7 +29,7 @@ Use when you need to open a **draft GitHub PR** from the current branch changes.
 
 ### PR Description Template
 ```md
-Jira ticket: [<KEY>](<link>)          <- only when there is a ticket
+Ticket: [<KEY>](<url>)                <- only when there is a ticket
 
 # Summary
 Brief overview of what this PR accomplishes

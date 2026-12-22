@@ -59,8 +59,8 @@ Never print, store or commit credentials. Use `creds run` where it exists, other
 Four outcomes besides pass/fail:
 
 - **Ask first, for the VPN**: if an env URL does not respond, ask the user whether the VPN is up before giving up.
-- **Not verified**: something outside the code stops you (no env, no Docker, no credentials, preview not built, or the user cannot fix the VPN). Record what and why. Do not fail the task.
-- **Needs the user**: the expected result is not defined, you cannot work out how to test it, or running it would touch shared data. Ask once, short, with what you already tried. Under the orchestrator, the validator uses `orch.py signal needs_user --note "..."` and waits; in a plain session, ask the user directly.
+- **Not verified**: something outside the code stops you (no env, no Docker, no credentials, or the user cannot fix the VPN). Record what and why. Do not fail the task.
+- **Needs the user**: the expected result is not defined, you cannot work out how to test it, the preview build never appears, or running it would touch shared data. Ask once, short, with what you already tried. Under the orchestrator, the validator uses `orch.py signal needs_user --note "..."` and waits; in a plain session, ask the user directly.
 - **Manual**: the user says they will test it themselves. Record it as "manual test needed".
 
 ## 5. Evidence block

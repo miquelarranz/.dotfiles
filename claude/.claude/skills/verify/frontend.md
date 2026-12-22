@@ -22,7 +22,7 @@ gh pr view <pr> --json comments --jq '.comments[].body' \
   | grep -oE 'append `\?[A-Za-z]+Version=[0-9a-f]{7,40}`' | tail -1
 ```
 
-No comment yet means CI is still building: poll up to 20 minutes, then report not verified: preview not built.
+No comment yet means CI is still building: poll up to 20 minutes. Still none: stop and ask the user what to do (under the orchestrator, `needs_user`), saying what you tried. It is "not verified" only if they say so.
 
 ### 2. URL
 
@@ -82,7 +82,7 @@ Load the tools with ToolSearch (`mcp__chrome-devtools__*`: `navigate_page`, `tak
 
 For each `frontend` check:
 
-1. **Before:** open the URL without the version selection (param absent, Typortal override off). Reach the state (clicks, form values). Use the same viewport every time (`resize_page`, for example 1440x900; add a narrow one only if the criteria ask). `take_screenshot` and `take_snapshot`; assert on the text snapshot, not on the picture.
+1. **Before:** open the URL without the version selection (param absent, Typortal override off). Reach the state (clicks, form values). Take every screenshot, before and after, at two widths (`resize_page`): phone (390 px) and desktop (1280 px). A problem seen only on the phone, when the ticket does not cover phones, is reported as something to fix later, not as a failure. `take_screenshot` and `take_snapshot`; assert on the text snapshot, not on the picture.
 2. **After:** repeat the same steps with the build selected.
 3. **Assert:** what the criterion says must be visible is there (and for a fix, was absent or wrong before). Check `list_console_messages` for new errors and `list_network_requests` for failed calls.
 4. **Failure and edge states** named in the criteria (empty, error, loading, no permission): create them the way a user would (empty account, a blocked request via `emulate`), not by editing code.
