@@ -106,6 +106,15 @@ Some in-app redirects and navigations drop the query param, which silently turns
 
 Save screenshots and videos in a temporary directory outside the repo, named `<n>-<check>-before.png` / `-after.png`. In the report reference them with absolute paths as `![before: <what>](/abs/path/1-x-before.png)`: `set_pr_section.py` uploads them with `gh pr edit --attach` and GitHub rewrites the links, so they render in the PR's Validation section. Put each before/after pair in a two-column table row with a one-line description of what differs. A video is the main evidence for an interaction, so keep it **visible**: put it right under the before/after table, not in the collapsed Details. Reference it as `**Recording** (<what it shows>):` followed by `![recording: <what>](/abs/path/out.mp4)` on its own line; `set_pr_section.py` uploads it and puts the uploaded URL on its own line, which is what makes GitHub show an inline player. Never commit images or videos to the repo.
 
+## Compare with the design
+
+Do this when the ticket has a design: a **Design** block, or screenshots of what to build in its description. Skip it otherwise.
+
+- **Get the design image.** With a Design block that names a repo and commit, read the PNG with the same name as each listed screen: `git -C <design repo> show <sha>:<path>.png > <scratchpad file>` (`fetch` first if the commit is missing). Without one, view the images in the ticket (Linear: `ExtractImages` / `ViewImage`). If you cannot open it, list "design comparison" under Not verified.
+- **Compare by eye** your "after" screenshot with it, in the same state and at the same width (the design's: usually 1280 px or 390 px). Look at layout, order, spacing, sizes, colours, type, icons and labels. For exact values, check the design HTML against the computed styles.
+- **Fail** on a visible difference in something this ticket builds, and say what differs, expected and actual. Do not fail on sample data, on parts other tickets build, or where the ticket or the spec says to differ (the text wins over the picture).
+- **Evidence:** add the design image next to the after screenshot, labelled `design`.
+
 ## One-time setup (per machine)
 
 Steps 2 to 4 are for the user, done once by hand. The agent only runs step 1 and, when something is missing, points the user here. It never asks for the test password in the chat and never writes credentials itself.

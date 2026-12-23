@@ -7,6 +7,8 @@ description: Turn a source (Notion page or section, Confluence page, local file,
 
 Input: a source: a Notion URL/page (or a named section of it), a Confluence page, a local file or pasted text. If the source is ambiguous (which section? which scope?), ask one short question; otherwise go.
 
+The user may also name a design (for example `design: diagrams/ui-redesign`); see **Designs**.
+
 Output: a **proposal only**. Nothing is created in the tracker until the user explicitly approves it (step 6). Approval of the proposal is not approval to create; ask separately and wait for a clear yes.
 
 ## Defaults
@@ -14,6 +16,25 @@ Output: a **proposal only**. Nothing is created in the tracker until the user ex
 - Tracker: `tracker.skill` in `~/.claude/machine.json` (`tracker-jira`, `tracker-linear` or `tracker-none`; no file means `tracker-none`). Its **create** section says how the project, tickets, team and dependencies are made on that tracker. Team and project come from `tracker.team` / `tracker.project` in the same file; never hard-code them.
 - Source tools: whatever reads the source on this machine (Notion MCP `notion-fetch`, Confluence through the tracker skill's lookup, or a file). Load deferred tools with ToolSearch.
 - `tracker-none` (or a tracker whose **create** is unavailable): stop after the proposal; the user files the tickets by hand.
+
+## Designs
+
+Where designs live is set by `design` in `~/.claude/machine.json`, for example `{ "source": "repo", "path": "~/code/design-explorations" }`. No `design` entry and no design named: write tickets without a Design block. A design named on a machine with no entry, or with a `source` not described here: say so and ask.
+
+`repo`: a git repo with one folder per feature (`<app>/<feature>/` with `README.md`, `screens/`, `explorations/`); its `CLAUDE.md` has the rules. The design the user names is a folder in it (if they name none but the source is inside the repo, use the source's folder).
+
+- Read the feature README, and use only `screens/`, never `explorations/`. If its status is `draft`, say so in the proposal.
+- Pin the version: `git -C <path> log -1 --format=%h -- <app>/<feature> <app>/brand.md`. The files must be committed and that commit pushed (`git -C <path> status --short` and `git -C <path> branch -r --contains <sha>`); if not, tell the user and do not push for them.
+- Every ticket that changes UI gets this block, with only the screens it builds:
+
+```
+**Design** (repo `<path>`, commit `<sha>`)
+- <app>/<feature>/screens/<NN-name>.html
+- <app>/brand.md
+- Screenshot: screens/<NN-name>.png
+```
+
+In the proposal the screenshot is a file name; when the tracker creates the ticket, it uploads the image.
 
 ## Steps
 
@@ -53,6 +74,8 @@ Link the relevant part of the source.>
 **Acceptance criteria**
 - [ ] <one observable behaviour per line, with concrete values where the source gives them>
 - [ ] <failure and edge behaviour, one per line>
+
+**Design** (UI tickets with a design only; see Designs)
 ```
 
 ### Open questions / assumptions
