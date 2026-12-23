@@ -23,8 +23,9 @@ Where designs live is set by `design` in `~/.claude/machine.json`, for example `
 
 `repo`: a git repo with one folder per feature (`<app>/<feature>/` with `README.md`, `screens/`, `explorations/`); its `CLAUDE.md` has the rules. The design the user names is a folder in it (if they name none but the source is inside the repo, use the source's folder).
 
+- Only merged designs count. `git -C <path> fetch` first, and read files from `origin/main` (`git -C <path> show origin/main:<file>`), so a stale local checkout does not matter. If the feature is not there (its PR is still open), say so and stop.
 - Read the feature README, and use only `screens/`, never `explorations/`. If its status is `draft`, say so in the proposal.
-- Pin the version: `git -C <path> log -1 --format=%h -- <app>/<feature> <app>/brand.md`. The files must be committed and that commit pushed (`git -C <path> status --short` and `git -C <path> branch -r --contains <sha>`); if not, tell the user and do not push for them.
+- Pin the version: `git -C <path> log -1 --format=%h origin/main -- <app>/<feature> <app>/brand.md`.
 - Every ticket that changes UI gets this block, with only the screens it builds:
 
 ```
