@@ -28,3 +28,13 @@ def existing_run(run, status):
                                                   "cap": 4, "started": 0, "tasks": {"SHOP-12": task}}))
     (run.state / "runs" / "by-terminal").mkdir()
     (run.state / "runs" / "by-terminal" / "eval-terminal").write_text("eval-run")
+
+
+def pushed_task(run):
+    """The task's branch, finished and pushed, checked out in its worktree."""
+    wt = run.repo / ".claude" / "worktrees" / "SHOP-12"
+    git(run.repo, "worktree", "add", "-q", "-b", BRANCH, str(wt))
+    (wt / "shipping.js").write_text("export const shippingCost = (total) => (total >= 50 ? 0 : 5);\n")
+    git(wt, "commit", "-qam", "feat(SHOP-12): free shipping from 50")
+    git(wt, "push", "-q", "origin", BRANCH)
+    return wt
