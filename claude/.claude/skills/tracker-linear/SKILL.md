@@ -66,6 +66,7 @@ Input: an approved proposal (`doc-to-tickets` shows it and waits for the user's 
    ```
 
    Add the type (Backend, Frontend, ...) with `labels` only if the team already has a matching label (`list_issue_labels`).
+   **Screenshots.** For each screenshot in a ticket's Design block, upload the PNG before creating the ticket: `PrepareFileUpload` (`filename`, `contentType: image/png`, exact `size`), then `curl -X PUT --data-binary @<file>` to `uploadRequest.url` with every returned header, then put the returned `markdown` in the Design block in place of the file name. One file at a time; reuse the markdown when two tickets show the same screen. Read the PNG at the pinned commit (`git -C <design repo> show <sha>:<path> > <scratchpad file>`). If an upload fails, create the ticket with the file name and say so.
 5. **Dependencies.** Pass `blockedBy` (an array of keys) when creating a ticket whose blockers already exist, or `blocks` on the blocker. Both are append-only, so a later update never drops existing relations.
 6. Reply with a table of the new keys and URLs. If a field (team, project, relation) could not be set, say so; never drop it silently. The keys can go straight to `/orchestrate MIQ-1 MIQ-2 ...`.
 
