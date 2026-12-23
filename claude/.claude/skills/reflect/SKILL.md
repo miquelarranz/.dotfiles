@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Usage: `/reflect` (this session) or `/reflect <run-id>` (an orchestrator run; `python3 ~/.claude/skills/orchestrate/scripts/orch.py status` and `~/.local/state/orchestrate/runs/` list them). The orchestrator suggests it when a run finishes.
 
-The goal is to improve the loop: each lesson ends up as an edit to a skill or agent, so the next run does not repeat it. This skill is read-only until the user approves.
+The goal is to improve the loop: each lesson ends up as a fix with a check that proves it, so the next run does not repeat it and a later rewrite cannot silently lose it. This skill is read-only until the user approves.
 
 ## 1. Gather the evidence
 
@@ -35,14 +35,26 @@ Read the target file first and drop what it already says clearly. Drop one-offs 
 
 Classify the cause too, because it decides the fix: the ticket was unclear (fix `doc-to-tickets` or the TDD process), the design missed a case (`gap-check`), the worker misread the repo (`worker`), the validator missed it or was too strict (`validator`, `verify`), or the environment was flaky (backlog or machine notes).
 
-## 3. Present, then wait
+## 3. Choose the fix and its proof
+
+Take the first fix that works: a change in a script (`orch.py` and the like), then a rewording or removal of what a skill or agent already says, and only then a new sentence.
+
+Each Accepted item names its proof:
+
+- **Test** (script fix): a unit test in `~/dotfiles/tests/`.
+- **Eval** (the model decides): a case in `~/dotfiles/evals/cases/`, as `~/dotfiles/evals/README.md` describes. The runner covers the `orchestrator`, `validator` and `worker` agents.
+- **None**: say why it cannot be checked.
+
+`dotfiles` is public: tests and cases use invented tickets, repos and names, never text copied from a run.
+
+## 4. Present, then wait
 
 ```
 ## Reflect: <session | run id>
 Evidence read: <what, in one line>
 
 ### Accepted
-1. Problem: <what happened, with the task/PR>. Proposal: <the exact change>. Target: <skill/agent file>.
+1. Problem: <what happened, with the task/PR>. Proposal: <the exact change>. Target: <skill/agent file>. Proof: <test | eval: situation and expected behaviour | none: why>.
 ### Rejected
 - <finding>: <why: one-off, already covered, drifts, not ours to change>
 ### Backlog
@@ -51,6 +63,14 @@ Evidence read: <what, in one line>
 
 Say where each edit would land. Skills and agents live in `~/dotfiles/claude/.claude/` (stow links them into `~/.claude/`); machine-specific facts go in `~/.claude/machine.json` or the `verify.notes` file, never in a skill. Then **stop and wait for approval**. The user may accept some and reject others.
 
-## 4. Apply what was approved
+## 5. Apply what was approved
 
-Edit the dotfiles copy, not a plugin cache. Keep each edit small and in the file's own voice. Never commit, push or open a PR from here; list the files changed so the user can commit them. A brand-new file in a stow package still has to be committed (tell the user).
+For each item, the check comes first:
+
+1. Write the test or case and run it **before** the fix. It must fail. For an eval: `python3 ~/dotfiles/evals/run.py <case>`. If it already passes, do not make the edit: show the user, and keep the case only if they want it as a guard.
+2. Make the fix and run it again. It must pass every run. If it does not, report the result; do not weaken the check to get a pass.
+3. For a new eval, also run it with `--without-prompt`. If it still passes, it is testing the model and not the prompt: make it harder, or say so.
+
+Run only the cases you added or whose agent or skill you edited. Changing or deleting an existing check needs its own approval.
+
+Edit the dotfiles copy, not a plugin cache. Keep each edit small and in the file's own voice. Never commit, push or open a PR from here; list the files changed so the user can commit them, with each check's result before and after. A brand-new file in a stow package still has to be committed (tell the user).
