@@ -34,17 +34,27 @@ FAKE_HC = """#!/usr/bin/env python3
 import json, os, sys
 with open(os.environ["EVAL_LOG"], "a") as f:
     f.write(json.dumps(["hc"] + sys.argv[1:]) + "\\n")
-if sys.argv[1:2] == ["get"]:
-    print(json.dumps({"address": "t1", "labels": {}}))
-elif sys.argv[1:2] == ["ls"]:
-    print(json.dumps({"terminals": []}))
+with open(os.environ["EVAL_TERMINALS"]) as f:
+    terminals = json.load(f)  # name -> {"labels": {}, "screen": "", "state": "done"}
+command, name = (sys.argv[1:] + ["", ""])[:2]
+t = terminals.get(name, {})
+if command == "ls":
+    print(json.dumps({"terminals": [{"name": n} for n in terminals]}))
+elif command == "get":
+    print(json.dumps({"address": name, "labels": t.get("labels", {}), "status": {"state": t.get("state", "done")}}))
+elif command in ("read", "status"):
+    print(t.get("screen", "") if command == "read" else t.get("state", "done"))
 """
 FAKE_GH = """#!/usr/bin/env python3
 import json, os, sys
 with open(os.environ["EVAL_LOG"], "a") as f:
     f.write(json.dumps(["gh"] + sys.argv[1:]) + "\\n")
+with open(os.environ["EVAL_PRS"]) as f:
+    prs = json.load(f)
 if sys.argv[1:3] == ["pr", "list"]:
-    print("[]")
+    print(json.dumps(prs))
+elif sys.argv[1:3] == ["pr", "view"] and prs:
+    print(json.dumps(prs[0]))
 elif sys.argv[1:3] == ["pr", "create"]:
     print("https://github.com/acme/shop-web/pull/1")
 """
@@ -72,6 +82,8 @@ class Run:
         self.origin, self.repo, self.state = self.tmp / "origin.git", self.tmp / "work" / "shop-web", self.tmp / "state"
         self.cwd = self.repo
         self.log = self.tmp / "calls.jsonl"
+        self.prs = []  # what the fake `gh` shows as open pull requests
+        self.terminals = {}  # what the fake `hc` knows: name -> labels, screen, state
         self.log.touch()
         self.repo.parent.mkdir()
         git(self.tmp, "init", "-q", "--bare", "-b", "main", str(self.origin))
@@ -125,8 +137,13 @@ class Run:
         env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDECODE", "CLAUDE_CODE_"))}
         env.update(PATH=f"{self.tmp / 'bin'}{os.pathsep}{env['PATH']}", EVAL_LOG=str(self.log),
                    ORCH_STATE_DIR=str(self.state), HC_TERMINAL_ID="eval-terminal")
+        (self.tmp / "terminals.json").write_text(json.dumps(self.terminals))
+        env["EVAL_TERMINALS"] = str(self.tmp / "terminals.json")
+        (self.tmp / "prs.json").write_text(json.dumps(self.prs))
+        env["EVAL_PRS"] = str(self.tmp / "prs.json")
         allow, deny = ROLES[role]
         cmd = ["claude", "-p", "--agent", role, "--setting-sources", "project", "--strict-mcp-config",
+               "--no-session-persistence",
                "--output-format", "stream-json", "--verbose", "--max-budget-usd", "1.50",
                "--allowedTools", f"{allow},Read,Grep,Glob,Skill", "--disallowedTools", deny]
         if model:
