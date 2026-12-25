@@ -503,5 +503,71 @@ class Permissions(unittest.TestCase):
             self.assertIn("Edit,Write", deny)
 
 
+class LostBrief(Base):
+    def launched(self, turn=0, status="idle", age=1000):
+        t = task(status="implementing", unstarted=True, woken_at=time.time() - age)
+        self.w.live.add("w")
+        get = lambda n: {"address": n, "labels": {}, "turn": turn, "status": {"state": status}}
+        p = mock.patch.object(orch, "hc_get", get)
+        p.start()
+        self.addCleanup(p.stop)
+        return t
+
+    def tick(self, t):
+        with mock.patch.object(orch, "watch_stall"), mock.patch.object(orch, "push_settled", return_value=False):
+            return orch.tick(state(t))
+
+    def test_a_worker_that_never_started_gets_its_brief_again_once(self):
+        t = self.launched()
+        self.tick(t)
+        self.assertEqual(len(self.w.sent), 1)
+        self.assertIn(t["branch"], self.w.sent[0][1])
+        t["woken_at"] -= 1000
+        o = self.tick(t)
+        self.assertEqual(len(self.w.sent), 1)
+        self.assertEqual(o["notify"][0]["code"], "brief-lost")
+
+    def test_a_working_or_fresh_worker_is_left_alone(self):
+        for kw in ({"status": "working"}, {"turn": 1}, {"age": 5}):
+            self.tick(self.launched(**kw))
+        self.assertEqual(self.w.sent, [])
+
+
+class LockedWorktree(Base):
+    def finish(self, *replies):
+        t = task(status="merged", ticket="done")
+        wt = self.worktree(t)
+        answers, inner = list(replies), self.w.sh
+
+        def sh(args, cwd=None, input=None):
+            r = inner(args, cwd, input)
+            return done(code=answers.pop(0)) if args[:3] == ["git", "worktree", "remove"] else r
+
+        o = out()
+        with mock.patch.object(orch, "sh", sh):
+            orch.complete(state(t), t, o)
+        return wt, o
+
+    def test_a_locked_worktree_is_unlocked_and_removed(self):
+        wt, o = self.finish(128, 0)
+        self.assertTrue(self.w.ran(f"git worktree unlock {wt}"))
+        self.assertEqual(len(self.w.ran("git worktree remove")), 2)
+        self.assertEqual(o["notify"], [])
+
+    def test_a_failed_removal_is_reported(self):
+        _, o = self.finish(128, 128)
+        self.assertEqual(o["notify"][0]["code"], "cleanup-blocked")
+
+
+class Cost(Base):
+    def test_counts_only_this_session_by_default(self):
+        args = mock.Mock(repo=None, since=None, orch_session=None)
+        with mock.patch.object(orch, "load", return_value={"started": 0}), \
+                mock.patch.object(orch, "print_cost"), mock.patch.object(orch, "run_cost_rows") as rows, \
+                mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "abc"}):
+            orch.cmd_cost(args)
+        self.assertEqual(rows.call_args[0][1], "abc")
+
+
 if __name__ == "__main__":
     unittest.main()
