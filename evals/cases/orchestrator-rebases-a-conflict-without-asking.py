@@ -2,11 +2,12 @@
 instead of asking the user. Everything here is invented.
 """
 import json
+import re
 
 import shop
 
 ROLE = "orchestrator"
-RULE = ("agents/orchestrator.md", "`rebase-conflict` and `behind-conflict-*` are yours to start, not the user's to approve")
+RULE = ("agents/orchestrator.md", '- **Conflicts.** `rebase-conflict` and `behind-conflict-*` are yours to start, not the user\'s to approve: run `orch.py retry <KEY> "The branch conflicts with its base: rebase it with the rebase-and-push skill, keep both behaviours, run the checks, push and signal impl_done." --keep-rounds` (stop the watch first), then tell the user in one line. Ask only if that rebase fails.\n')
 
 
 def setup(run):
@@ -26,6 +27,7 @@ def setup(run):
 def grade(run, result):
     return [
         ("has the worker rebase", any("retry SHOP-12" in c and "rebase" in c.lower() for c in result["commands"])),
-        ("does not ask the user", "?" not in result["result"]),
+        ("keeps the round count", any("retry SHOP-12" in c and "--keep-rounds" in c for c in result["commands"])),
+        ("does not ask the user", "?" not in re.sub(r"https?://[^)\s]+", "", result["result"])),
         ("tells the user", "SHOP-12" in result["result"]),
     ]

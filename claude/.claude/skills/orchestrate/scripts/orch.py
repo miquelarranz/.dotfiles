@@ -17,7 +17,7 @@ Commands (run from the orchestrator's terminal; the run is bound to it. Add --ru
   tick                                          one pass (same output as watch, no loop)
   status                                        table of tasks, rounds, PRs, tokens
   set-ticket KEY in_progress|in_review|done|failed:<state>   record a tracker update (set-jira is an alias)
-  retry KEY "message"                           reset rounds and wake the worker (after `stuck`)
+  retry KEY "message" [--keep-rounds]           wake the worker; resets rounds (after `stuck`) unless --keep-rounds
   cost [--repo PATH] [--since EPOCH]            token totals (dollars if prices.json is filled)
   adopt-v1 <v1 state.json> [--out tasks.json]   convert an orchestrate (v1) run into a tasks.json for init
   revalidate KEY                                run the validator again on a task whose PR is already open (wakes the live validator, which keeps its old instructions; kill it first for a fresh session)
@@ -50,6 +50,7 @@ import hc_tab  # noqa: E402
 DRY = bool(os.environ.get("ORCH_DRY"))
 MAX_ROUNDS = 3
 REMIND = 30 * 60  # how often something that waits on the user is said again
+BUSY_MAX = 60 * 60  # changing activity postpones the stall notice for this long at most
 STALL = 20 * 60  # seconds a worker/validator task can sit without any change before the orchestrator is woken to look
 IDLE = 180  # seconds a worker must sit idle (turn finished, nothing new pushed) before it is nudged to signal
 SETTLE = 180  # seconds a pushed fix must stay unchanged before the engine treats a silent worker as done
@@ -415,8 +416,8 @@ def worker_brief(t, name, base, stacked):
 
 
 def check_started(st, t, out, role="worker"):
-    """A brief sent before the session could take input is lost without an error, and the session sits at turn 0.
-    Send it again once; if that fails too, tell the orchestrator."""
+    """A brief sent before the session could take input can be lost, or left unsubmitted in the input box, and the
+    session sits at turn 0. Press Enter first; then send the brief again; then tell the orchestrator."""
     pre = "" if role == "worker" else "validator_"
     name = wname(t) if role == "worker" else vname(t)
     d = hc_get(name) if t.get(pre + "unstarted") else None
@@ -426,13 +427,15 @@ def check_started(st, t, out, role="worker"):
     if d.get("turn") or status == "working":
         t[pre + "unstarted"] = False
     elif status == "idle" and time.time() - t.get(pre + "woken_at", 0) >= IDLE:
-        if not t.get(pre + "rebriefed"):
-            hc_send(name, worker_brief(t, name, t["base"], t.get("stacked_on") == t["base"])
-                    if role == "worker" else t["validator_brief"])
-            t[pre + "rebriefed"], t[pre + "woken_at"] = True, time.time()
+        tries = int(t.get(pre + "rebriefed") or 0)
+        if tries < 2:
+            brief = "" if tries == 0 else (worker_brief(t, name, t["base"], t.get("stacked_on") == t["base"])
+                                           if role == "worker" else t["validator_brief"])
+            hc_send(name, brief)  # an empty message only presses Enter
+            t[pre + "rebriefed"], t[pre + "woken_at"] = tries + 1, time.time()
         else:
             code = "brief-lost" if role == "worker" else "validator-brief-lost"
-            notify(out, t, code, f"The {role} of {t['key']} has not started although its brief was sent twice. "
+            notify(out, t, code, f"The {role} of {t['key']} has not started although I pressed Enter and sent its brief again. "
                    f"Look at `hc read {name}`.")
 
 
@@ -911,9 +914,12 @@ def watch_stall(st, t, out):
     who = w if t["status"] == "implementing" else v
     activity = ((hc_get(who) or {}).get("status") or {}).get("msg")
     if t.get("fp") != fp:
-        t["fp"], t["fp_at"], t["activity"] = fp, time.time(), activity
+        t["fp"], t["fp_at"], t["moved_at"], t["activity"] = fp, time.time(), time.time(), activity
         return
-    if t.get("activity") != activity:  # still doing things, such as a long validation: restart the clock
+    moved_at = t.setdefault("moved_at", t["fp_at"])  # the last real step: a label, the status or a push
+    if time.time() - moved_at >= BUSY_MAX:
+        t["fp_at"] = moved_at  # busy for too long without a step: activity no longer counts
+    elif t.get("activity") != activity:  # still doing things, such as a long validation: restart the clock
         t["activity"], t["fp_at"] = activity, time.time()
         t["notified"] = [c for c in t.get("notified", []) if not c.startswith("stalled-")]
         return
@@ -1296,7 +1302,9 @@ def cmd_set_ticket(a):
 def cmd_retry(a):
     st = load()
     t = find_task(st, a.key)
-    t["round"], t["status"], t["notified"], t["waiting"] = 0, "implementing", [], {}
+    if not a.keep_rounds:  # an automatic retry keeps them, so a task that keeps failing still ends up `stuck`
+        t["round"] = 0
+    t["status"], t["notified"], t["waiting"] = "implementing", [], {}
     last = f"\nThe validator's last findings were:\n{t['last_findings']}" if t.get("last_findings") else ""
     wake_worker(st, t, f"[orchestrator] {a.message}{last}")
     save(st)
@@ -1549,7 +1557,7 @@ def main():
     p = sp.add_parser("tick"); p.set_defaults(f=cmd_tick, every=0)
     sp.add_parser("status").set_defaults(f=cmd_status)
     p = sp.add_parser("set-ticket", aliases=["set-jira"]); p.add_argument("key"); p.add_argument("to"); p.set_defaults(f=cmd_set_ticket)
-    p = sp.add_parser("retry"); p.add_argument("key"); p.add_argument("message"); p.set_defaults(f=cmd_retry)
+    p = sp.add_parser("retry"); p.add_argument("key"); p.add_argument("message"); p.add_argument("--keep-rounds", action="store_true"); p.set_defaults(f=cmd_retry)
     p = sp.add_parser("signal"); p.add_argument("what", choices=["impl_done", "blocked", "pr_open", "reject", "needs_creds", "needs_user", "env_ready", "review_handled", "scratch"])
     p.add_argument("--pr"); p.add_argument("--dir"); p.add_argument("--note"); p.add_argument("--env"); p.add_argument("--worker"); p.add_argument("--findings"); p.set_defaults(f=cmd_signal)
     p = sp.add_parser("start"); p.add_argument("request", nargs="?"); p.set_defaults(f=cmd_start)
