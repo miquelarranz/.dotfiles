@@ -136,3 +136,4 @@ fi
 
 # Work-only / secret config (untracked)
 [[ -f ~/.zshrc.work ]] && source ~/.zshrc.work
+export PATH="$HOME/.fly/bin:$PATH"
