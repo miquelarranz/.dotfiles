@@ -414,23 +414,26 @@ def worker_brief(t, name, base, stacked):
             f"Your terminal name: {name}\nStart now.")
 
 
-def check_started(st, t, out):
-    """A brief sent before the session could take input is lost without an error, and the worker sits at turn 0.
+def check_started(st, t, out, role="worker"):
+    """A brief sent before the session could take input is lost without an error, and the session sits at turn 0.
     Send it again once; if that fails too, tell the orchestrator."""
-    w = wname(t)
-    d = hc_get(w) if t.get("unstarted") else None
+    pre = "" if role == "worker" else "validator_"
+    name = wname(t) if role == "worker" else vname(t)
+    d = hc_get(name) if t.get(pre + "unstarted") else None
     if not d:
         return
     status = (d.get("status") or {}).get("state")
     if d.get("turn") or status == "working":
-        t["unstarted"] = False
-    elif status == "idle" and time.time() - t.get("woken_at", 0) >= IDLE:
-        if not t.get("rebriefed"):
-            hc_send(w, worker_brief(t, w, t["base"], t.get("stacked_on") == t["base"]))
-            t["rebriefed"], t["woken_at"] = True, time.time()
+        t[pre + "unstarted"] = False
+    elif status == "idle" and time.time() - t.get(pre + "woken_at", 0) >= IDLE:
+        if not t.get(pre + "rebriefed"):
+            hc_send(name, worker_brief(t, name, t["base"], t.get("stacked_on") == t["base"])
+                    if role == "worker" else t["validator_brief"])
+            t[pre + "rebriefed"], t[pre + "woken_at"] = True, time.time()
         else:
-            notify(out, t, "brief-lost", f"The worker of {t['key']} has not started although its brief was sent twice. "
-                   f"Look at `hc read {w}`.")
+            code = "brief-lost" if role == "worker" else "validator-brief-lost"
+            notify(out, t, code, f"The {role} of {t['key']} has not started although its brief was sent twice. "
+                   f"Look at `hc read {name}`.")
 
 
 def remote_head(st, t):
@@ -482,6 +485,7 @@ def launch_validator(st, t, out=None, extra=""):
             t["base"] = base_of(st, t)
     if name in hc_live():  # validators stay alive until the task completes: wake it for the next round
         hc_label(name, state="working", round=t["round"])
+        t["validator_unstarted"] = False  # as for the worker: a resend would replace this message with the first brief
         existing = f" The PR already exists ({t['prs']}): do not open another." if t.get("prs") else ""
         hc_send(name, f"[orchestrator] The worker pushed a new commit for {key} (round {t['round']}/{MAX_ROUNDS}). "
                       f"Re-validate from scratch: re-run every check and scenario, do not rely on earlier results, "
@@ -495,9 +499,11 @@ def launch_validator(st, t, out=None, extra=""):
     hc_start(st, name, wt_path(st, t), argv, tab_label(t), beside=(w or {}).get("address"))
     hc_label(name, role="validator", task=key, state="working", round=t["round"])
     existing = f" A PR already exists ({t['prs']}): do not open another, just report." if t.get("prs") else ""
-    hc_send(name, f"{ticket_block(t)}\n\nBranch: {t['branch']}  Base: origin/{t['base']}\n"
+    t["validator_brief"] = (f"{ticket_block(t)}\n\nBranch: {t['branch']}  Base: origin/{t['base']}\n"
                   f"Worker terminal: {worker}   Your terminal: {name}   Round: {t['round']}/{MAX_ROUNDS}.{existing}\n"
                   f"{extra.strip()}\nStart now.")
+    hc_send(name, t["validator_brief"])
+    t["validator_unstarted"], t["validator_rebriefed"], t["validator_woken_at"] = True, False, time.time()
 
 
 SIGNAL = "python3 ~/.claude/skills/orchestrate/scripts/orch.py signal impl_done"
@@ -852,6 +858,7 @@ def tick(st):
                 watch_stall(st, t, out)
             elif s == "validating":
                 v = vname(t)
+                check_started(st, t, out, "validator")
                 labels = hc_labels(v)
                 state = labels.get("state")
                 if labels.get("env"):
@@ -901,12 +908,17 @@ def watch_stall(st, t, out):
     if DRY or wstate in ("needs_user", "blocked") or vstate in ("needs_user", "needs_creds"):
         return
     fp = [t["status"], wstate, vstate, remote_head(st, t)]
+    who = w if t["status"] == "implementing" else v
+    activity = ((hc_get(who) or {}).get("status") or {}).get("msg")
     if t.get("fp") != fp:
-        t["fp"], t["fp_at"] = fp, time.time()
+        t["fp"], t["fp_at"], t["activity"] = fp, time.time(), activity
+        return
+    if t.get("activity") != activity:  # still doing things, such as a long validation: restart the clock
+        t["activity"], t["fp_at"] = activity, time.time()
+        t["notified"] = [c for c in t.get("notified", []) if not c.startswith("stalled-")]
         return
     n = int((time.time() - t["fp_at"]) // STALL)
     if n >= 1:
-        who = w if t["status"] == "implementing" else v
         notify(out, t, f"stalled-{t['status']}-{t['round']}-{n}",
                f"{t['key']} has shown no progress for {n * STALL // 60} min ({t['status']}, round {t['round']}, "
                f"worker state {wstate}, validator state {vstate}). Look before asking the user: `hc read {who}`.")
@@ -1286,7 +1298,7 @@ def cmd_retry(a):
     t = find_task(st, a.key)
     t["round"], t["status"], t["notified"], t["waiting"] = 0, "implementing", [], {}
     last = f"\nThe validator's last findings were:\n{t['last_findings']}" if t.get("last_findings") else ""
-    wake_worker(st, t, f"[orchestrator] The user says: {a.message}{last}")
+    wake_worker(st, t, f"[orchestrator] {a.message}{last}")
     save(st)
 
 

@@ -377,6 +377,26 @@ class Notices(Base):
         self.assertEqual(o["notify"][0]["code"], "stalled-implementing-0-1")
 
 
+class Activity(Base):
+    def watch(self, msg_then, msg_now):
+        current = {"msg": msg_then}
+        get = lambda n: {"address": n, "labels": {}, "status": {"state": "working", "msg": current["msg"]}}
+        t = task(status="validating")
+        with mock.patch.object(orch, "hc_get", get):
+            orch.watch_stall(state(t), t, out())
+            t["fp_at"] -= orch.STALL + 1
+            current["msg"] = msg_now
+            o = out()
+            orch.watch_stall(state(t), t, o)
+        return o["notify"]
+
+    def test_a_session_whose_activity_changes_is_not_stalled(self):
+        self.assertEqual(self.watch("Running the tests", "Reading a screenshot"), [])
+
+    def test_a_session_stuck_on_one_activity_is_stalled(self):
+        self.assertEqual(self.watch("Running the tests", "Running the tests")[0]["code"], "stalled-validating-0-1")
+
+
 class Secrets(Base):
     def creds(self, action, *items):
         buf = io.StringIO()
@@ -531,6 +551,50 @@ class LostBrief(Base):
         for kw in ({"status": "working"}, {"turn": 1}, {"age": 5}):
             self.tick(self.launched(**kw))
         self.assertEqual(self.w.sent, [])
+
+
+class LostValidatorBrief(Base):
+    def launched(self, turn=0, status="idle"):
+        t = task(status="validating")
+        get = lambda n: {"address": n, "labels": {}, "turn": turn, "status": {"state": status}}
+        p = mock.patch.object(orch, "hc_get", get)
+        p.start()
+        self.addCleanup(p.stop)
+        with mock.patch.object(orch, "remote_head", return_value="abc"):
+            orch.launch_validator(state(t), t, out())
+        self.w.live.add("v")
+        for key in [k for k in t if k.endswith("woken_at")]:
+            t[key] -= 1000
+        return t
+
+    def tick(self, t):
+        with mock.patch.object(orch, "watch_stall"):
+            return orch.tick(state(t))
+
+    def test_a_validator_that_never_started_gets_its_brief_again_once(self):
+        t = self.launched()
+        self.tick(t)
+        self.assertEqual([n for n, _ in self.w.sent], ["v", "v"])
+        self.assertEqual(self.w.sent[0][1], self.w.sent[1][1])
+        for key in [k for k in t if k.endswith("woken_at")]:
+            t[key] -= 1000
+        o = self.tick(t)
+        self.assertEqual(len(self.w.sent), 2)
+        self.assertEqual(o["notify"][0]["code"], "validator-brief-lost")
+
+    def test_a_working_validator_is_left_alone(self):
+        self.tick(self.launched(status="working"))
+        self.assertEqual(len(self.w.sent), 1)
+
+
+class RetryWording(Base):
+    def test_a_retry_does_not_put_words_in_the_users_mouth(self):
+        t = task(status="pr_open")
+        self.w.live.add("w")
+        with mock.patch.object(orch, "load", return_value=state(t)), mock.patch.object(orch, "save"):
+            orch.cmd_retry(argparse.Namespace(key="AB-1", message="Rebase onto main."))
+        self.assertIn("Rebase onto main.", self.w.sent[0][1])
+        self.assertNotIn("The user says", self.w.sent[0][1])
 
 
 class LockedWorktree(Base):
