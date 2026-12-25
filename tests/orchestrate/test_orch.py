@@ -377,6 +377,41 @@ class Notices(Base):
         self.assertEqual(o["notify"][0]["code"], "stalled-implementing-0-1")
 
 
+class Activity(Base):
+    def watch(self, msg_then, msg_now):
+        current = {"msg": msg_then}
+        get = lambda n: {"address": n, "labels": {}, "status": {"state": "working", "msg": current["msg"]}}
+        t = task(status="validating")
+        with mock.patch.object(orch, "hc_get", get):
+            orch.watch_stall(state(t), t, out())
+            t["fp_at"] -= orch.STALL + 1
+            current["msg"] = msg_now
+            o = out()
+            orch.watch_stall(state(t), t, o)
+        return o["notify"]
+
+    def test_a_session_whose_activity_changes_is_not_stalled(self):
+        self.assertEqual(self.watch("Running the tests", "Reading a screenshot"), [])
+
+    def test_a_session_stuck_on_one_activity_is_stalled(self):
+        self.assertEqual(self.watch("Running the tests", "Running the tests")[0]["code"], "stalled-validating-0-1")
+
+
+class BusyCeiling(Base):
+    def test_a_session_that_keeps_changing_is_still_reported_after_the_ceiling(self):
+        current = {"msg": "a"}
+        get = lambda n: {"address": n, "labels": {}, "status": {"state": "working", "msg": current["msg"]}}
+        t = task(status="validating")
+        with mock.patch.object(orch, "hc_get", get):
+            orch.watch_stall(state(t), t, out())
+            t["moved_at"] -= orch.BUSY_MAX + 1
+            t["fp_at"] = time.time()
+            current["msg"] = "b"
+            o = out()
+            orch.watch_stall(state(t), t, o)
+        self.assertTrue(o["notify"][0]["code"].startswith("stalled-validating"))
+
+
 class Secrets(Base):
     def creds(self, action, *items):
         buf = io.StringIO()
@@ -501,6 +536,135 @@ class Permissions(unittest.TestCase):
         self.assertIn("Bash(gh pr create*)", orch.WORKER_DENY)
         for deny in (orch.VALIDATOR_DENY, orch.ORCH_DENY):
             self.assertIn("Edit,Write", deny)
+
+
+class LostBrief(Base):
+    def launched(self, turn=0, status="idle", age=1000):
+        t = task(status="implementing", unstarted=True, woken_at=time.time() - age)
+        self.w.live.add("w")
+        get = lambda n: {"address": n, "labels": {}, "turn": turn, "status": {"state": status}}
+        p = mock.patch.object(orch, "hc_get", get)
+        p.start()
+        self.addCleanup(p.stop)
+        return t
+
+    def tick(self, t):
+        with mock.patch.object(orch, "watch_stall"), mock.patch.object(orch, "push_settled", return_value=False):
+            return orch.tick(state(t))
+
+    def test_a_worker_that_never_started_gets_its_brief_again_once(self):
+        t = self.launched()
+        self.tick(t)
+        self.assertEqual([text for _, text in self.w.sent], [""])  # Enter, for a brief left in the input box
+        t["woken_at"] -= 1000
+        self.tick(t)
+        self.assertIn(t["branch"], self.w.sent[1][1])
+        t["woken_at"] -= 1000
+        o = self.tick(t)
+        self.assertEqual(len(self.w.sent), 2)
+        self.assertEqual(o["notify"][0]["code"], "brief-lost")
+
+    def test_a_working_or_fresh_worker_is_left_alone(self):
+        for kw in ({"status": "working"}, {"turn": 1}, {"age": 5}):
+            self.tick(self.launched(**kw))
+        self.assertEqual(self.w.sent, [])
+
+
+class LostValidatorBrief(Base):
+    def launched(self, turn=0, status="idle"):
+        t = task(status="validating")
+        get = lambda n: {"address": n, "labels": {}, "turn": turn, "status": {"state": status}}
+        p = mock.patch.object(orch, "hc_get", get)
+        p.start()
+        self.addCleanup(p.stop)
+        with mock.patch.object(orch, "remote_head", return_value="abc"):
+            orch.launch_validator(state(t), t, out())
+        self.w.live.add("v")
+        for key in [k for k in t if k.endswith("woken_at")]:
+            t[key] -= 1000
+        return t
+
+    def tick(self, t):
+        with mock.patch.object(orch, "watch_stall"):
+            return orch.tick(state(t))
+
+    def test_a_validator_that_never_started_gets_its_brief_again_once(self):
+        t = self.launched()
+        for _ in range(2):
+            self.tick(t)
+            for key in [k for k in t if k.endswith("woken_at")]:
+                t[key] -= 1000
+        self.assertEqual([n for n, _ in self.w.sent], ["v", "v", "v"])
+        self.assertEqual(self.w.sent[1][1], "")
+        self.assertEqual(self.w.sent[0][1], self.w.sent[2][1])
+        o = self.tick(t)
+        self.assertEqual(len(self.w.sent), 3)
+        self.assertEqual(o["notify"][0]["code"], "validator-brief-lost")
+
+    def test_a_working_validator_is_left_alone(self):
+        self.tick(self.launched(status="working"))
+        self.assertEqual(len(self.w.sent), 1)
+
+
+class RetryWording(Base):
+    def test_a_retry_does_not_put_words_in_the_users_mouth(self):
+        t = task(status="pr_open")
+        self.w.live.add("w")
+        with mock.patch.object(orch, "load", return_value=state(t)), mock.patch.object(orch, "save"):
+            orch.cmd_retry(argparse.Namespace(key="AB-1", message="Rebase onto main.", keep_rounds=False))
+        self.assertIn("Rebase onto main.", self.w.sent[0][1])
+        self.assertNotIn("The user says", self.w.sent[0][1])
+
+
+class RetryRounds(Base):
+    def retry(self, keep):
+        t = task(status="pr_open", round=2)
+        self.w.live.add("w")
+        with mock.patch.object(orch, "load", return_value=state(t)), mock.patch.object(orch, "save"):
+            orch.cmd_retry(argparse.Namespace(key="AB-1", message="Rebase.", keep_rounds=keep))
+        return t["round"]
+
+    def test_an_automatic_retry_can_keep_the_round_count(self):
+        self.assertEqual(self.retry(True), 2)
+
+    def test_a_retry_after_stuck_starts_over(self):
+        self.assertEqual(self.retry(False), 0)
+
+
+class LockedWorktree(Base):
+    def finish(self, *replies):
+        t = task(status="merged", ticket="done")
+        wt = self.worktree(t)
+        answers, inner = list(replies), self.w.sh
+
+        def sh(args, cwd=None, input=None):
+            r = inner(args, cwd, input)
+            return done(code=answers.pop(0)) if args[:3] == ["git", "worktree", "remove"] else r
+
+        o = out()
+        with mock.patch.object(orch, "sh", sh):
+            orch.complete(state(t), t, o)
+        return wt, o
+
+    def test_a_locked_worktree_is_unlocked_and_removed(self):
+        wt, o = self.finish(128, 0)
+        self.assertTrue(self.w.ran(f"git worktree unlock {wt}"))
+        self.assertEqual(len(self.w.ran("git worktree remove")), 2)
+        self.assertEqual(o["notify"], [])
+
+    def test_a_failed_removal_is_reported(self):
+        _, o = self.finish(128, 128)
+        self.assertEqual(o["notify"][0]["code"], "cleanup-blocked")
+
+
+class Cost(Base):
+    def test_counts_only_this_session_by_default(self):
+        args = mock.Mock(repo=None, since=None, orch_session=None)
+        with mock.patch.object(orch, "load", return_value={"started": 0}), \
+                mock.patch.object(orch, "print_cost"), mock.patch.object(orch, "run_cost_rows") as rows, \
+                mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "abc"}):
+            orch.cmd_cost(args)
+        self.assertEqual(rows.call_args[0][1], "abc")
 
 
 if __name__ == "__main__":

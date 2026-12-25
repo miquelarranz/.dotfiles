@@ -17,7 +17,7 @@ Commands (run from the orchestrator's terminal; the run is bound to it. Add --ru
   tick                                          one pass (same output as watch, no loop)
   status                                        table of tasks, rounds, PRs, tokens
   set-ticket KEY in_progress|in_review|done|failed:<state>   record a tracker update (set-jira is an alias)
-  retry KEY "message"                           reset rounds and wake the worker (after `stuck`)
+  retry KEY "message" [--keep-rounds]           wake the worker; resets rounds (after `stuck`) unless --keep-rounds
   cost [--repo PATH] [--since EPOCH]            token totals (dollars if prices.json is filled)
   adopt-v1 <v1 state.json> [--out tasks.json]   convert an orchestrate (v1) run into a tasks.json for init
   revalidate KEY                                run the validator again on a task whose PR is already open (wakes the live validator, which keeps its old instructions; kill it first for a fresh session)
@@ -50,6 +50,7 @@ import hc_tab  # noqa: E402
 DRY = bool(os.environ.get("ORCH_DRY"))
 MAX_ROUNDS = 3
 REMIND = 30 * 60  # how often something that waits on the user is said again
+BUSY_MAX = 60 * 60  # changing activity postpones the stall notice for this long at most
 STALL = 20 * 60  # seconds a worker/validator task can sit without any change before the orchestrator is woken to look
 IDLE = 180  # seconds a worker must sit idle (turn finished, nothing new pushed) before it is nudged to signal
 SETTLE = 180  # seconds a pushed fix must stay unchanged before the engine treats a silent worker as done
@@ -403,10 +404,39 @@ def launch_worker(st, t, base, stacked):
     hc_start(st, name, repo, argv, tab_label(t))
     t["woken_at"], t["nudged"] = time.time(), False
     hc_label(name, role="worker", task=key, state="working", round=t["round"])
-    hc_send(name, f"{ticket_block(t)}\n\nBranch (rename your worktree branch to this): {t['branch']}\n"
-                  f"Base: origin/{base}{' (a parent task branch: stacked)' if stacked else ''}\n"
-                  f"Your terminal name: {name}\nStart now.")
+    hc_send(name, worker_brief(t, name, base, stacked))
     t["base"] = base
+    t["unstarted"], t["rebriefed"] = True, False
+
+
+def worker_brief(t, name, base, stacked):
+    return (f"{ticket_block(t)}\n\nBranch (rename your worktree branch to this): {t['branch']}\n"
+            f"Base: origin/{base}{' (a parent task branch: stacked)' if stacked else ''}\n"
+            f"Your terminal name: {name}\nStart now.")
+
+
+def check_started(st, t, out, role="worker"):
+    """A brief sent before the session could take input can be lost, or left unsubmitted in the input box, and the
+    session sits at turn 0. Press Enter first; then send the brief again; then tell the orchestrator."""
+    pre = "" if role == "worker" else "validator_"
+    name = wname(t) if role == "worker" else vname(t)
+    d = hc_get(name) if t.get(pre + "unstarted") else None
+    if not d:
+        return
+    status = (d.get("status") or {}).get("state")
+    if d.get("turn") or status == "working":
+        t[pre + "unstarted"] = False
+    elif status == "idle" and time.time() - t.get(pre + "woken_at", 0) >= IDLE:
+        tries = int(t.get(pre + "rebriefed") or 0)
+        if tries < 2:
+            brief = "" if tries == 0 else (worker_brief(t, name, t["base"], t.get("stacked_on") == t["base"])
+                                           if role == "worker" else t["validator_brief"])
+            hc_send(name, brief)  # an empty message only presses Enter
+            t[pre + "rebriefed"], t[pre + "woken_at"] = tries + 1, time.time()
+        else:
+            code = "brief-lost" if role == "worker" else "validator-brief-lost"
+            notify(out, t, code, f"The {role} of {t['key']} has not started although I pressed Enter and sent its brief again. "
+                   f"Look at `hc read {name}`.")
 
 
 def remote_head(st, t):
@@ -458,6 +488,7 @@ def launch_validator(st, t, out=None, extra=""):
             t["base"] = base_of(st, t)
     if name in hc_live():  # validators stay alive until the task completes: wake it for the next round
         hc_label(name, state="working", round=t["round"])
+        t["validator_unstarted"] = False  # as for the worker: a resend would replace this message with the first brief
         existing = f" The PR already exists ({t['prs']}): do not open another." if t.get("prs") else ""
         hc_send(name, f"[orchestrator] The worker pushed a new commit for {key} (round {t['round']}/{MAX_ROUNDS}). "
                       f"Re-validate from scratch: re-run every check and scenario, do not rely on earlier results, "
@@ -471,9 +502,11 @@ def launch_validator(st, t, out=None, extra=""):
     hc_start(st, name, wt_path(st, t), argv, tab_label(t), beside=(w or {}).get("address"))
     hc_label(name, role="validator", task=key, state="working", round=t["round"])
     existing = f" A PR already exists ({t['prs']}): do not open another, just report." if t.get("prs") else ""
-    hc_send(name, f"{ticket_block(t)}\n\nBranch: {t['branch']}  Base: origin/{t['base']}\n"
+    t["validator_brief"] = (f"{ticket_block(t)}\n\nBranch: {t['branch']}  Base: origin/{t['base']}\n"
                   f"Worker terminal: {worker}   Your terminal: {name}   Round: {t['round']}/{MAX_ROUNDS}.{existing}\n"
                   f"{extra.strip()}\nStart now.")
+    hc_send(name, t["validator_brief"])
+    t["validator_unstarted"], t["validator_rebriefed"], t["validator_woken_at"] = True, False, time.time()
 
 
 SIGNAL = "python3 ~/.claude/skills/orchestrate/scripts/orch.py signal impl_done"
@@ -497,6 +530,7 @@ def wake_worker(st, t, text):
     t.pop("head_seen", None)
     t["woken_at"], t["nudged"] = time.time(), False
     hc_label(name, role="worker", task=t["key"], state="fixing", round=t["round"])
+    t["unstarted"] = False  # from here on a resend would replace these instructions with the first brief
     if not hc_send(name, text):
         raise RuntimeError(f"could not send to worker {name}")
 
@@ -789,6 +823,7 @@ def tick(st):
                     want_ticket(st, out, t, "in_progress")
             elif s == "implementing":
                 w = wname(t)
+                check_started(st, t, out)
                 wl = hc_labels(w)
                 if wl.get("state") not in ("impl_done", "blocked", "needs_user", "review_handled") and push_settled(st, t):
                     hc_label(w, state="impl_done")  # worker pushed and went quiet without signalling (or the label was overwritten)
@@ -826,6 +861,7 @@ def tick(st):
                 watch_stall(st, t, out)
             elif s == "validating":
                 v = vname(t)
+                check_started(st, t, out, "validator")
                 labels = hc_labels(v)
                 state = labels.get("state")
                 if labels.get("env"):
@@ -875,12 +911,20 @@ def watch_stall(st, t, out):
     if DRY or wstate in ("needs_user", "blocked") or vstate in ("needs_user", "needs_creds"):
         return
     fp = [t["status"], wstate, vstate, remote_head(st, t)]
+    who = w if t["status"] == "implementing" else v
+    activity = ((hc_get(who) or {}).get("status") or {}).get("msg")
     if t.get("fp") != fp:
-        t["fp"], t["fp_at"] = fp, time.time()
+        t["fp"], t["fp_at"], t["moved_at"], t["activity"] = fp, time.time(), time.time(), activity
+        return
+    moved_at = t.setdefault("moved_at", t["fp_at"])  # the last real step: a label, the status or a push
+    if time.time() - moved_at >= BUSY_MAX:
+        t["fp_at"] = moved_at  # busy for too long without a step: activity no longer counts
+    elif t.get("activity") != activity:  # still doing things, such as a long validation: restart the clock
+        t["activity"], t["fp_at"] = activity, time.time()
+        t["notified"] = [c for c in t.get("notified", []) if not c.startswith("stalled-")]
         return
     n = int((time.time() - t["fp_at"]) // STALL)
     if n >= 1:
-        who = w if t["status"] == "implementing" else v
         notify(out, t, f"stalled-{t['status']}-{t['round']}-{n}",
                f"{t['key']} has shown no progress for {n * STALL // 60} min ({t['status']}, round {t['round']}, "
                f"worker state {wstate}, validator state {vstate}). Look before asking the user: `hc read {who}`.")
@@ -977,7 +1021,13 @@ def complete(st, t, out):
     hc_stop(wname(t))
     hc_stop(vname(t))
     if os.path.isdir(wt) and not DRY:
-        sh(["git", "worktree", "remove", wt], cwd=trepo(st, t))
+        remove = ["git", "worktree", "remove", wt]
+        if sh(remove, cwd=trepo(st, t)).returncode:  # the ended session can leave its lock behind
+            sh(["git", "worktree", "unlock", wt], cwd=trepo(st, t))
+            r = sh(remove, cwd=trepo(st, t))
+            if r.returncode:
+                notify(out, t, "cleanup-blocked", f"{key} is completed but its worktree could not be removed "
+                       f"({r.stderr.strip()[:120]}); left in place at {wt}.")
     t["status"] = "completed"
 
 
@@ -1252,9 +1302,11 @@ def cmd_set_ticket(a):
 def cmd_retry(a):
     st = load()
     t = find_task(st, a.key)
-    t["round"], t["status"], t["notified"], t["waiting"] = 0, "implementing", [], {}
+    if not a.keep_rounds:  # an automatic retry keeps them, so a task that keeps failing still ends up `stuck`
+        t["round"] = 0
+    t["status"], t["notified"], t["waiting"] = "implementing", [], {}
     last = f"\nThe validator's last findings were:\n{t['last_findings']}" if t.get("last_findings") else ""
-    wake_worker(st, t, f"[orchestrator] The user says: {a.message}{last}")
+    wake_worker(st, t, f"[orchestrator] {a.message}{last}")
     save(st)
 
 
@@ -1489,7 +1541,7 @@ def cmd_cost(a):
         return
     st = load()
     st["started"] = a.since or st["started"]
-    print_cost(run_cost_rows(st, a.orch_session))
+    print_cost(run_cost_rows(st, a.orch_session or os.environ.get("CLAUDE_CODE_SESSION_ID")))
 
 
 def main():
@@ -1505,7 +1557,7 @@ def main():
     p = sp.add_parser("tick"); p.set_defaults(f=cmd_tick, every=0)
     sp.add_parser("status").set_defaults(f=cmd_status)
     p = sp.add_parser("set-ticket", aliases=["set-jira"]); p.add_argument("key"); p.add_argument("to"); p.set_defaults(f=cmd_set_ticket)
-    p = sp.add_parser("retry"); p.add_argument("key"); p.add_argument("message"); p.set_defaults(f=cmd_retry)
+    p = sp.add_parser("retry"); p.add_argument("key"); p.add_argument("message"); p.add_argument("--keep-rounds", action="store_true"); p.set_defaults(f=cmd_retry)
     p = sp.add_parser("signal"); p.add_argument("what", choices=["impl_done", "blocked", "pr_open", "reject", "needs_creds", "needs_user", "env_ready", "review_handled", "scratch"])
     p.add_argument("--pr"); p.add_argument("--dir"); p.add_argument("--note"); p.add_argument("--env"); p.add_argument("--worker"); p.add_argument("--findings"); p.set_defaults(f=cmd_signal)
     p = sp.add_parser("start"); p.add_argument("request", nargs="?"); p.set_defaults(f=cmd_start)
