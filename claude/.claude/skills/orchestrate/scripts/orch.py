@@ -403,10 +403,34 @@ def launch_worker(st, t, base, stacked):
     hc_start(st, name, repo, argv, tab_label(t))
     t["woken_at"], t["nudged"] = time.time(), False
     hc_label(name, role="worker", task=key, state="working", round=t["round"])
-    hc_send(name, f"{ticket_block(t)}\n\nBranch (rename your worktree branch to this): {t['branch']}\n"
-                  f"Base: origin/{base}{' (a parent task branch: stacked)' if stacked else ''}\n"
-                  f"Your terminal name: {name}\nStart now.")
+    hc_send(name, worker_brief(t, name, base, stacked))
     t["base"] = base
+    t["unstarted"], t["rebriefed"] = True, False
+
+
+def worker_brief(t, name, base, stacked):
+    return (f"{ticket_block(t)}\n\nBranch (rename your worktree branch to this): {t['branch']}\n"
+            f"Base: origin/{base}{' (a parent task branch: stacked)' if stacked else ''}\n"
+            f"Your terminal name: {name}\nStart now.")
+
+
+def check_started(st, t, out):
+    """A brief sent before the session could take input is lost without an error, and the worker sits at turn 0.
+    Send it again once; if that fails too, tell the orchestrator."""
+    w = wname(t)
+    d = hc_get(w) if t.get("unstarted") else None
+    if not d:
+        return
+    status = (d.get("status") or {}).get("state")
+    if d.get("turn") or status == "working":
+        t["unstarted"] = False
+    elif status == "idle" and time.time() - t.get("woken_at", 0) >= IDLE:
+        if not t.get("rebriefed"):
+            hc_send(w, worker_brief(t, w, t["base"], t.get("stacked_on") == t["base"]))
+            t["rebriefed"], t["woken_at"] = True, time.time()
+        else:
+            notify(out, t, "brief-lost", f"The worker of {t['key']} has not started although its brief was sent twice. "
+                   f"Look at `hc read {w}`.")
 
 
 def remote_head(st, t):
@@ -497,6 +521,7 @@ def wake_worker(st, t, text):
     t.pop("head_seen", None)
     t["woken_at"], t["nudged"] = time.time(), False
     hc_label(name, role="worker", task=t["key"], state="fixing", round=t["round"])
+    t["unstarted"] = False  # from here on a resend would replace these instructions with the first brief
     if not hc_send(name, text):
         raise RuntimeError(f"could not send to worker {name}")
 
@@ -789,6 +814,7 @@ def tick(st):
                     want_ticket(st, out, t, "in_progress")
             elif s == "implementing":
                 w = wname(t)
+                check_started(st, t, out)
                 wl = hc_labels(w)
                 if wl.get("state") not in ("impl_done", "blocked", "needs_user", "review_handled") and push_settled(st, t):
                     hc_label(w, state="impl_done")  # worker pushed and went quiet without signalling (or the label was overwritten)
@@ -977,7 +1003,13 @@ def complete(st, t, out):
     hc_stop(wname(t))
     hc_stop(vname(t))
     if os.path.isdir(wt) and not DRY:
-        sh(["git", "worktree", "remove", wt], cwd=trepo(st, t))
+        remove = ["git", "worktree", "remove", wt]
+        if sh(remove, cwd=trepo(st, t)).returncode:  # the ended session can leave its lock behind
+            sh(["git", "worktree", "unlock", wt], cwd=trepo(st, t))
+            r = sh(remove, cwd=trepo(st, t))
+            if r.returncode:
+                notify(out, t, "cleanup-blocked", f"{key} is completed but its worktree could not be removed "
+                       f"({r.stderr.strip()[:120]}); left in place at {wt}.")
     t["status"] = "completed"
 
 
@@ -1489,7 +1521,7 @@ def cmd_cost(a):
         return
     st = load()
     st["started"] = a.since or st["started"]
-    print_cost(run_cost_rows(st, a.orch_session))
+    print_cost(run_cost_rows(st, a.orch_session or os.environ.get("CLAUDE_CODE_SESSION_ID")))
 
 
 def main():
