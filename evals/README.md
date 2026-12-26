@@ -7,7 +7,17 @@ python3 evals/run.py                          # every case, 3 runs each
 python3 evals/run.py validator-unpushed-branch --runs 1
 python3 evals/run.py --without-rule           # delete each case's RULE first
 python3 evals/run.py --without-prompt         # replace the agent prompt with one line
+python3 evals/run.py --model sonnet,opus --effort low,high   # compare pass rate and cost
 ```
+
+`--effort`, or more than one `--model`, ends with one row per model and effort pair: runs passed, pass rate and cost
+over all the cases chosen. Every pair runs every case, so name the cases and lower `--runs` to spend less.
+
+A model that does not take an effort level is silently run at a lower one by the CLI, so the runner reports the pair
+as unsupported (and exits 1) instead. It knows the levels from the
+[model configuration](https://code.claude.com/docs/en/model-config) page: `ALL_EFFORTS_FROM` in `run.py` needs a
+look when that changes. With a full model name nothing is run; an alias costs one session to see which model it means.
+It cannot see a cap that an organisation puts on effort levels.
 
 A case is `cases/<name>.py` with `ROLE`, `RULE`, `setup(run)` (builds the repo, returns the first message) and
 `grade(run, result)` (returns `(label, passed)` pairs). Use invented tickets and repos only: this repo is public.
