@@ -173,6 +173,21 @@ Each run keeps `events.jsonl` next to its `state.json`. It is only ever appended
 
 Count with, for example, `jq -r .type events.jsonl | sort | uniq -c`. A run started before the log existed gets it from its next event on.
 
+## Run history
+
+`~/.local/state/orchestrate/history.jsonl` holds one row per run, to see how the setup changes over time. It stays on this machine: it names your runs and holds your notes, so it never goes into a repo.
+
+The engine adds the row when a run finishes. `orch.py history` prints the table, `orch.py history backfill` adds the runs that are not in it yet (unfinished ones are marked so; a run being watched is skipped), and `orch.py note <run-id> "what annoyed me"` adds your one-line note (an empty text clears it). Past run state is only read.
+
+| Column | From |
+|---|---|
+| cost: total, worker, validator, orchestrator | session transcripts, by the agent each session ran as, subagents included. Tokens per model are stored; dollars need `prices.json` |
+| validation rounds | the verdicts in the validators' transcripts (the state's `round` is reset by a retry) |
+| friction: needs_user, stall, retry, problem | the friction log |
+| fixes after the PR opened | GitHub: commits of the PR written after it was opened, merges not counted |
+
+A value that cannot be recovered is `unknown`, never 0: transcripts Claude Code has already deleted (after 30 days by default), runs older than the friction log, a repo or PR that cannot be read. `backfill --refresh` rebuilds every row and keeps your notes and whatever was known before. Commits amended after the PR opened keep their first date and are not counted.
+
 ## Files
 
 - Agents: `~/dotfiles/claude/.claude/agents/`

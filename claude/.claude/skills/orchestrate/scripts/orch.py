@@ -20,6 +20,8 @@ Commands (run from the orchestrator's terminal; the run is bound to it. Add --ru
   retry KEY "message" [--keep-rounds]           wake the worker; resets rounds (after `stuck`) unless --keep-rounds
   asked KEY "reason"                            log that you asked the user something the engine cannot see (events.jsonl)
   cost [--repo PATH] [--since EPOCH]            token totals (dollars if prices.json is filled)
+  history [backfill [--refresh]]                one row per run (cost per role, rounds, friction, fixes); backfill adds past runs
+  note RUN "what annoyed me"                    the user's one-line note on a run
   adopt-v1 <v1 state.json> [--out tasks.json]   convert an orchestrate (v1) run into a tasks.json for init
   revalidate KEY                                run the validator again on a task whose PR is already open (wakes the live validator, which keeps its old instructions; kill it first for a fresh session)
   envs                                          each task's own ephemeral env (created by its validator, deleted after merge)
@@ -34,6 +36,9 @@ Commands (run from the orchestrator's terminal; the run is bound to it. Add --ru
 Env: ORCH_DRY=1 prints launches instead of running them.
 """
 import argparse
+import contextlib
+import datetime
+import fcntl
 import hashlib
 import json
 import os, shutil
@@ -932,6 +937,8 @@ def tick(st):
     if all(t["status"] == "completed" for t in tasks.values()):
         out["finished"] = True
     flush_events(st, out)
+    if out["finished"]:
+        record_history(st)
     return out
 
 
@@ -1080,34 +1087,72 @@ def load_prices():
         return {}
 
 
-def session_tokens(project_dir, since=0, only=None):
-    tot = {}
+def agent_of(transcript):
+    """Which agent a session ran as (worker, validator, orchestrator), or None."""
+    with open(transcript, errors="replace") as f:
+        for line in f:
+            if '"agentSetting"' in line:
+                try:
+                    return json.loads(line).get("agentSetting")
+                except ValueError:
+                    pass
+
+
+def sessions(project_dir, role=None, only=None):
+    """The transcripts of each session in a project folder, its subagents included. `only`: a session id or a set."""
+    only = {only} if isinstance(only, str) and only else only
     for f in pathlib.Path(project_dir).glob("*.jsonl"):
-        if only and f.stem != only:
-            continue
+        if (only in (None, "") or f.stem in only) and (not role or agent_of(f) == role):
+            yield [f, *sorted((f.parent / f.stem / "subagents").glob("*.jsonl"))]
+
+
+def entries(transcript, window=None):
+    """(raw line, parsed entry) of a transcript; `window` (from, to) in epoch seconds drops entries outside it."""
+    with open(transcript, errors="replace") as f:
+        for line in f:
+            try:
+                d = json.loads(line)
+                if window and d.get("timestamp") and not window[0] <= epoch(d["timestamp"]) < window[1]:
+                    continue
+            except (ValueError, AttributeError):
+                continue
+            yield line, d
+
+
+def epoch(iso):
+    return datetime.datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp()
+
+
+def add_tokens(total, more):
+    for model, a in more.items():
+        g = total.setdefault(model, dict(input=0, output=0, cache_read=0, cache_write=0))
+        for k in a:
+            g[k] += a[k]
+    return total
+
+
+def session_tokens(project_dir, since=0, only=None, role=None, window=None):
+    tot = {}
+    for f in (f for files in sessions(project_dir, role, only) for f in files):
         if f.stat().st_mtime < since:
             continue
         seen = {}
-        for line in f.open():
-            try:
-                d = json.loads(line)
-            except Exception:
-                continue
+        for line, d in entries(f, window):
             m = d.get("message")
             if isinstance(m, dict) and isinstance(m.get("usage"), dict):
                 seen[m.get("id") or line[:64]] = (m.get("model", "?"), m["usage"])
         for model, u in seen.values():
-            a = tot.setdefault(model, dict(input=0, output=0, cache_read=0, cache_write=0))
-            a["input"] += u.get("input_tokens", 0)
-            a["output"] += u.get("output_tokens", 0)
-            a["cache_read"] += u.get("cache_read_input_tokens", 0)
-            a["cache_write"] += u.get("cache_creation_input_tokens", 0)
+            add_tokens(tot, {model: {"input": u.get("input_tokens", 0), "output": u.get("output_tokens", 0),
+                                     "cache_read": u.get("cache_read_input_tokens", 0),
+                                     "cache_write": u.get("cache_creation_input_tokens", 0)}})
     return tot
 
 
 def dollars(tok, prices):
     total = 0.0
     for model, a in tok.items():
+        if not any(a.values()):  # placeholder entries (model "<synthetic>") cost nothing and have no price
+            continue
         p = prices.get(model)
         if not p or any(p.get(k) is None for k in ("input", "output", "cache_read", "cache_write")):
             return None
@@ -1115,25 +1160,29 @@ def dollars(tok, prices):
     return total
 
 
-def cost_rows(repo, since=0, keys=None, other=True):
+def cost_rows(repo, since=0, keys=None, other=True, role=None, windows=None):
     base = slug(repo)
     rows = {}
     for d in sorted(PROJECTS.glob(base + "--claude-worktrees-*")):
         k = d.name.split("--claude-worktrees-")[1]
         if keys is None or k in keys:
-            rows[k] = session_tokens(d, since)
+            rows[k] = session_tokens(d, since, role=role, window=(windows or {}).get(k))
     if other:
         rows["(orchestrator + other sessions in repo)"] = session_tokens(PROJECTS / base, since)
     return rows
 
 
-def run_cost_rows(st, orch_session=None):
-    """Per-ticket tokens across every repo of the run, plus the orchestrator's own session folder."""
+def run_cost_rows(st, orch_session=None, role=None, windows=None):
+    """Per-ticket tokens across every repo of the run, plus the orchestrator's own session folder.
+    With `role`: only the tickets' sessions of that agent, each within its `windows[(repo, key)]`."""
     rows = {}
     for r in sorted({trepo(st, t) for t in st["tasks"].values()}):
-        for k, v in cost_rows(r, st["started"], {t["key"] for t in st["tasks"].values()}, other=False).items():
+        mine = {k: w for (repo, k), w in (windows or {}).items() if repo == r}
+        for k, v in cost_rows(r, 0 if role else st["started"], {t["key"] for t in st["tasks"].values()},
+                              other=False, role=role, windows=mine).items():
             rows[f"{k}@{os.path.basename(r)}"] = v
-    rows["(orchestrator session)" if orch_session else "(all sessions in the start folder, not only the orchestrator; pass --orch-session ID)"] = session_tokens(PROJECTS / slug(st.get("root") or st["repo"]), st["started"], orch_session)
+    if not role:
+        rows["(orchestrator session)" if orch_session else "(all sessions in the start folder, not only the orchestrator; pass --orch-session ID)"] = session_tokens(PROJECTS / slug(st.get("root") or st["repo"]), st["started"], orch_session)
     return rows
 
 
@@ -1150,14 +1199,277 @@ def print_cost(rows):
         dl = dollars(tok, prices)
         any_dollars &= dl is not None
         print(f"{k:42} {fmt_tokens(tok)}" + (f"  ${dl:,.2f}" if dl is not None else ""))
-        for m, a in tok.items():
-            g = grand.setdefault(m, dict(input=0, output=0, cache_read=0, cache_write=0))
-            for kk in a:
-                g[kk] += a[kk]
+        add_tokens(grand, tok)
     dl = dollars(grand, prices)
     print(f"{'TOTAL':42} {fmt_tokens(grand)}" + (f"  ${dl:,.2f}" if dl is not None else ""))
     if dl is None:
         print("(dollars need rates: fill prices.json next to SKILL.md, per million tokens, per model id)")
+
+
+# ---------------------------------------------------------------- history
+# One row per run in history.jsonl, next to the run folders: on this machine only, never in a repo. Built from the
+# run's state, its event log, the session transcripts and GitHub. What cannot be recovered is "unknown", never 0.
+UNKNOWN = "unknown"
+ROLES = ("worker", "validator", "orchestrator")
+FRICTION = ("needs_user", "stall", "retry", "problem")
+VERDICT = re.compile(r"orch\.py\s+(?:--run\s+\S+\s+)?signal\s+(?:reject|pr_open)\b")
+
+
+def history_file():
+    return STATE_ROOT.parent / "history.jsonl"
+
+
+def history_load():
+    try:
+        return [json.loads(line) for line in history_file().read_text().splitlines() if line.strip()]
+    except FileNotFoundError:
+        return []
+
+
+@contextlib.contextmanager
+def history_rows():
+    """The rows by run id, written back on exit. Locked: two orchestrators can finish at the same time."""
+    f = history_file()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    with open(f.with_suffix(".lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        rows = {r["run"]: r for r in history_load()}
+        yield rows
+        tmp = f.with_suffix(".tmp")
+        tmp.write_text("".join(json.dumps(rows[k]) + "\n" for k in sorted(rows)))
+        tmp.replace(f)
+
+
+class Past:
+    """What a run needs to know about the other runs: which of them reused a ticket key, and which orchestrator
+    session served them. Only reads."""
+
+    def __init__(self, current=None):
+        self.runs = {}
+        for f in STATE_ROOT.glob("*/state.json"):
+            try:
+                self.runs[f.parent.name] = {**json.loads(f.read_text()), "_file": str(f)}
+            except (OSError, ValueError) as e:
+                print(f"warning: skipped run {f.parent.name}: {e}", file=sys.stderr)
+        if current:
+            self.runs[current["run"]] = current
+        self._orchestrators = {}
+
+    def task_window(self, st, t):
+        """When the sessions and PRs of this run's task happened: a later run may reuse the key and the worktree."""
+        same = sorted(s["started"] for s in self.runs.values()
+                      if any(trepo(s, x) == trepo(st, t) and x["key"] == t["key"] for x in s["tasks"].values()))
+        later = [x for x in same if x > st["started"]]
+        return (st["started"] - 60 if same[0] < st["started"] else 0, later[0] - 60 if later else float("inf"))
+
+    def orchestrators(self, st):
+        """{session id: (from, to)} of the orchestrator sessions of this run. A session that served several runs is
+        split where the earlier one ended (the last write of its state, plus time for the final report)."""
+        root = PROJECTS / slug(st.get("root") or st.get("repo"))
+        if root not in self._orchestrators:
+            found = self._orchestrators[root] = {}
+            for files in sessions(root, "orchestrator"):
+                text = files[0].read_text(errors="replace")
+                for run in set(re.findall(r"run ([\w-]+): \d+ tasks|--run ([\w-]+)", text)):
+                    found.setdefault(files[0].stem, set()).add(run[0] or run[1])
+
+        def ended(run):
+            s = self.runs[run]
+            try:
+                return max(s["started"], os.path.getmtime(s["_file"])) + 900
+            except OSError:
+                return time.time()
+
+        out = {}
+        for sid, runs in self._orchestrators[root].items():
+            if st["run"] not in runs:
+                continue
+            order = sorted((r for r in runs if r in self.runs), key=lambda r: self.runs[r]["started"])
+            i = order.index(st["run"])
+            lo = min(ended(order[i - 1]), st["started"]) if i else 0
+            hi = min(ended(st["run"]), self.runs[order[i + 1]]["started"]) if i + 1 < len(order) else ended(st["run"])
+            out[sid] = (lo, hi)
+        return out
+
+
+def priced(tok):
+    usd = dollars(tok, load_prices())
+    return {"usd": UNKNOWN if usd is None else round(usd, 4), "models": tok}
+
+
+def run_costs(st, past):
+    windows = {(trepo(st, t), t["key"]): past.task_window(st, t) for t in st["tasks"].values()}
+    cost = {}
+    for role in ("worker", "validator"):
+        rows = run_cost_rows(st, role=role, windows=windows)
+        total, missing = {}, False
+        for t in st["tasks"].values():
+            tok = rows.get(f"{t['key']}@{os.path.basename(trepo(st, t))}")
+            if tok:
+                add_tokens(total, tok)
+            # the engine names a session when it launches it
+            missing |= not tok and t["status"] != "pending" and bool(t.get(f"{role}_name"))
+        cost[role] = UNKNOWN if missing else priced(total)
+    total, found = {}, past.orchestrators(st)
+    for sid, window in found.items():
+        add_tokens(total, session_tokens(PROJECTS / slug(st.get("root") or st["repo"]), only=sid, window=window))
+    cost["orchestrator"] = priced(total) if found else UNKNOWN
+    if UNKNOWN in cost.values():
+        return {"total": UNKNOWN, **cost}
+    everything = {}
+    for c in cost.values():
+        add_tokens(everything, c["models"])
+    return {"total": priced(everything), **cost}
+
+
+def validation_rounds(st, past):
+    """Verdicts the validators gave. The state's own round count is reset by a retry, the transcripts are not."""
+    total = 0
+    for t in st["tasks"].values():
+        if t["status"] == "pending" or not t.get("validator_name"):
+            continue
+        folder = PROJECTS / f"{slug(trepo(st, t))}--claude-worktrees-{t['key']}"
+        verdicts, found = set(), False
+        for files in sessions(folder, "validator"):
+            for _, d in entries(files[0], past.task_window(st, t)):
+                content = (d.get("message") or {}).get("content")
+                found |= content is not None
+                for c in content if isinstance(content, list) else []:
+                    if c.get("type") == "tool_use" and VERDICT.search(str(c.get("input", {}).get("command", ""))):
+                        verdicts.add(c.get("id"))
+        if not found:
+            return UNKNOWN
+        total += len(verdicts)
+    return total
+
+
+def friction(st):
+    if not st.get("friction_log"):  # no log, or one that started in the middle of the run
+        return UNKNOWN
+    counts = dict.fromkeys(FRICTION, 0)
+    try:
+        for line in (pathlib.Path(st["_file"]).parent / "events.jsonl").read_text().splitlines():
+            kind = json.loads(line).get("type")
+            counts[kind] = counts.get(kind, 0) + 1
+    except FileNotFoundError:  # nothing went wrong
+        pass
+    except (OSError, ValueError):
+        return UNKNOWN
+    return counts
+
+
+def fixes_after_pr(st, past):
+    """Commits written after their PR opened (a rebase keeps the date it was written; merges are not fixes)."""
+    total = 0
+    for t in st["tasks"].values():
+        if not t.get("prs"):
+            if t["status"] in (*PARENT_OK, "stuck") and t.get("worker_name"):
+                return UNKNOWN
+            continue
+        lo, hi = past.task_window(st, t)
+        for n in t["prs"]:
+            try:
+                pr = out_json(sh(["gh", "pr", "view", str(n), "--json", "createdAt,commits"], cwd=trepo(st, t)))
+                opened = epoch(pr["createdAt"])
+                if lo <= opened < hi:
+                    total += sum(epoch(c["authoredDate"]) > opened and not c["messageHeadline"].startswith("Merge ")
+                                 for c in pr["commits"])
+            except (OSError, TypeError, KeyError, ValueError):  # repo gone from disk, or GitHub did not answer
+                return UNKNOWN
+    return total
+
+
+def history_row(st, past):
+    return {"run": st["run"], "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(st["started"])),
+            "finished": all(t["status"] == "completed" for t in st["tasks"].values()), "tasks": len(st["tasks"]),
+            "cost": run_costs(st, past), "validation_rounds": validation_rounds(st, past),
+            "friction": friction(st), "fixes_after_pr": fixes_after_pr(st, past), "note": ""}
+
+
+def merge_row(old, new):
+    """A rebuilt row keeps the note, and every value the old one knew that can no longer be recovered."""
+    if not old:
+        return new
+    for k in ("validation_rounds", "friction", "fixes_after_pr"):
+        if new[k] == UNKNOWN:
+            new[k] = old.get(k, UNKNOWN)
+    for k, v in new["cost"].items():
+        if v == UNKNOWN:
+            new["cost"][k] = old.get("cost", {}).get(k, UNKNOWN)
+    new["note"] = old.get("note", "")
+    return new
+
+
+def record_history(st):
+    """Add the row of a run that just finished. Bookkeeping: it must never stop the engine."""
+    if DRY or not st.get("run") or not st.get("_file"):
+        return
+    try:
+        with history_rows() as rows:
+            old = rows.get(st["run"])
+            if not (old and old.get("finished")):
+                rows[st["run"]] = merge_row(old, history_row(st, Past(st)))
+    except Exception as e:
+        print(f"warning: could not add the run to the history: {type(e).__name__}: {e}", file=sys.stderr)
+
+
+def watched(st):
+    """Is a watch of this run still alive?"""
+    try:
+        pid = int((pathlib.Path(st["_file"]).parent / "watch.pid").read_text())
+    except (OSError, ValueError):
+        return False
+    return "orch.py" in sh(["ps", "-p", str(pid), "-o", "command="]).stdout
+
+
+def cell_cost(c):
+    if c == UNKNOWN:
+        return UNKNOWN
+    usd = c["usd"] if c["usd"] != UNKNOWN else dollars(c["models"], load_prices())  # priced since it was recorded
+    if usd is not None:
+        return f"${usd:,.2f}"
+    new = sum(a["input"] + a["output"] + a["cache_write"] for a in c["models"].values())
+    return f"{new / 1e6:,.1f}M tok"
+
+
+def cmd_history(a):
+    if a.action == "backfill":
+        past = Past()
+        added = skipped = 0
+        with history_rows() as rows:
+            for run, st in sorted(past.runs.items()):
+                old = rows.get(run)
+                if (old and not a.refresh) or watched(st):
+                    skipped += 1
+                    continue
+                try:
+                    rows[run] = merge_row(old, history_row(st, past))
+                    added += 1
+                except Exception as e:
+                    print(f"warning: skipped run {run}: {type(e).__name__}: {e}", file=sys.stderr)
+        print(f"{added} run(s) written to {history_file()}, {skipped} left alone (already there, or still running)")
+        return
+    print(f"{'run':16} {'tasks':>5} {'total':>11} {'worker':>11} {'validator':>11} {'orchestr.':>11} {'rounds':>7} "
+          f"{'ask/stall/retry/problem':>23} {'fixes':>7}  note")
+    for r in history_load():
+        f = r["friction"]
+        f = f if f == UNKNOWN else "/".join(str(f.get(k, 0)) for k in FRICTION)
+        c = {k: cell_cost(v) for k, v in r["cost"].items()}
+        print(f"{r['run']:16} {r['tasks']:>5} {c['total']:>11} {c['worker']:>11} {c['validator']:>11} "
+              f"{c['orchestrator']:>11} {r['validation_rounds']:>7} {f:>23} {r['fixes_after_pr']:>7}  "
+              f"{'' if r['finished'] else '(unfinished) '}{r['note']}")
+
+
+def cmd_note(a):
+    """The user's own line about a run: what annoyed them."""
+    past = Past()
+    with history_rows() as rows:
+        if a.run_id not in rows:
+            if a.run_id not in past.runs:
+                sys.exit(f"no run {a.run_id}")
+            rows[a.run_id] = history_row(past.runs[a.run_id], past)
+        rows[a.run_id]["note"] = " ".join(a.text.split())
+    print(f"noted on {a.run_id}")
 
 
 # ---------------------------------------------------------------- commands
@@ -1248,6 +1560,7 @@ def cmd_init(a):
     d.mkdir(parents=True)
     st = {"run": run, "root": root, "bases": bases, "cap": a.cap, "started": time.time(),
           "anchor": os.environ.get("HC_TERMINAL_ID", ""), "ignore_checks": a.ignore_check or [], "tasks": {},
+          "friction_log": True,  # every event of this run is logged, so no events.jsonl means none happened
           "_file": str(d / "state.json")}
     for t in tasks:
         k = t["key"]
@@ -1630,6 +1943,10 @@ def main():
     p = sp.add_parser("lock"); p.add_argument("name"); p.add_argument("--release", action="store_true")
     p.add_argument("--wait", type=int, default=30, help="minutes to wait for the lock"); p.set_defaults(f=cmd_lock)
     p = sp.add_parser("cost"); p.add_argument("--repo"); p.add_argument("--since", type=float); p.add_argument("--orch-session", help="session id (transcript file name) of the orchestrator, to count only that conversation"); p.set_defaults(f=cmd_cost)
+    p = sp.add_parser("history"); p.add_argument("action", nargs="?", choices=["show", "backfill"], default="show")
+    p.add_argument("--refresh", action="store_true", help="backfill: rebuild rows that exist; notes and known values are kept")
+    p.set_defaults(f=cmd_history)
+    p = sp.add_parser("note"); p.add_argument("run_id"); p.add_argument("text"); p.set_defaults(f=cmd_note)
     a = ap.parse_args()
     RUN_ARG = a.run
     a.f(a)
