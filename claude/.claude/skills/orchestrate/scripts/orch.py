@@ -18,6 +18,7 @@ Commands (run from the orchestrator's terminal; the run is bound to it. Add --ru
   status                                        table of tasks, rounds, PRs, tokens
   set-ticket KEY in_progress|in_review|done|failed:<state>   record a tracker update (set-jira is an alias)
   retry KEY "message" [--keep-rounds]           wake the worker; resets rounds (after `stuck`) unless --keep-rounds
+  asked KEY "reason"                            log that you asked the user something the engine cannot see (events.jsonl)
   cost [--repo PATH] [--since EPOCH]            token totals (dollars if prices.json is filled)
   adopt-v1 <v1 state.json> [--out tasks.json]   convert an orchestrate (v1) run into a tasks.json for init
   revalidate KEY                                run the validator again on a task whose PR is already open (wakes the live validator, which keeps its old instructions; kill it first for a fresh session)
@@ -535,24 +536,54 @@ def wake_worker(st, t, text):
         raise RuntimeError(f"could not send to worker {name}")
 
 
+# ---------------------------------------------------------------- friction log
+# Every time the run needs the user, stalls or retries is appended to events.jsonl next to state.json, so it can be
+# counted later. The state forgets (a retry clears `notified` and `round`); this file is only ever appended to.
+NEEDS_USER = ("human-review-", "review-cap-", "pr-closed", "cleanup-blocked", "env-is-current")
+STALLS = ("brief-lost", "validator-brief-lost", "worker-gone", "validator-gone")
+
+
+def record(out, t, kind, code, reason):
+    """Note an event of task `t`; flush_events writes it."""
+    out.setdefault("events", []).append({
+        "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "task": t.get("id") or t["key"], "type": kind,
+        "code": code, "reason": reason, "status": t.get("status"), "round": t.get("round", 0)})
+
+
+def flush_events(st, out):
+    events = out.pop("events", [])
+    if not events or not st.get("_file"):
+        return
+    try:
+        with open(pathlib.Path(st["_file"]).parent / "events.jsonl", "a") as f:
+            f.write("".join(json.dumps(e) + "\n" for e in events))
+    except OSError as e:  # the log is bookkeeping: losing a line must not stop the run
+        print(f"warning: could not write the event log: {e}", file=sys.stderr)
+
+
 # ---------------------------------------------------------------- engine
-def notify(out, t, code, msg):
+def notify(out, t, code, msg, log=True):
     seen = t.setdefault("notified", [])
     if code in seen:
         return
     seen.append(code)
     out["notify"].append({"key": t.get("id") or t["key"], "code": code, "message": msg})
+    if log and not code.startswith("stalled-"):  # watch_stall logs a stall once, not at every repeated notice
+        kind = "needs_user" if code.startswith(NEEDS_USER) else "stall" if code.startswith(STALLS) else "problem"
+        record(out, t, kind, code, msg)
 
 
 def remind(out, t, code, msg):
     """Something only the user can unblock: say it now, then again every REMIND seconds until it is answered."""
     t.setdefault("asking", []).append(code)
-    since = t.setdefault("waiting", {}).setdefault(code, time.time())
+    if code not in t.setdefault("waiting", {}):  # a new question; the reminders about it are not logged
+        record(out, t, "needs_user", code, msg)
+    since = t["waiting"].setdefault(code, time.time())
     n = int((time.time() - since) // REMIND)
     if n:
-        notify(out, t, f"{code}-r{n}", f"Still waiting on you ({n * REMIND // 60} min). {msg}")
+        notify(out, t, f"{code}-r{n}", f"Still waiting on you ({n * REMIND // 60} min). {msg}", log=False)
     else:
-        notify(out, t, code, msg)
+        notify(out, t, code, msg, log=False)
 
 
 def forget_answered(t):
@@ -584,7 +615,7 @@ def stuck(out, t, why):
     t["status"] = "stuck"
     t["stuck_why"] = (f"{t['key']}: {why} (after {t['round']} failed rounds). "
                       f"Use `orch.py retry {t.get('id') or t['key']} \"<guidance>\"` to continue.")
-    notify(out, t, f"stuck-{t['round']}", t["stuck_why"])
+    remind(out, t, f"stuck-{t['round']}", t["stuck_why"])
 
 
 def parent_state(st, t):
@@ -800,6 +831,7 @@ def pr_phase(st, t, out):
             t["status"] = "implementing"
             wake_worker(st, t, f"[orchestrator] CI failed on PR #{p['number']}. Fix it, commit and push. "
                            f"Failing log:\n{failing_logs(st, t)}")
+            record(out, t, "retry", "ci", f"CI failed on PR #{p['number']}")
             return
     ready = [p for p in open_ if not p["isDraft"]]
     if ready and t["status"] == "in_review":
@@ -899,6 +931,7 @@ def tick(st):
         forget_answered(t)
     if all(t["status"] == "completed" for t in tasks.values()):
         out["finished"] = True
+    flush_events(st, out)
     return out
 
 
@@ -915,16 +948,22 @@ def watch_stall(st, t, out):
     activity = ((hc_get(who) or {}).get("status") or {}).get("msg")
     if t.get("fp") != fp:
         t["fp"], t["fp_at"], t["moved_at"], t["activity"] = fp, time.time(), time.time(), activity
+        t.pop("stall_logged", None)
         return
     moved_at = t.setdefault("moved_at", t["fp_at"])  # the last real step: a label, the status or a push
     if time.time() - moved_at >= BUSY_MAX:
         t["fp_at"] = moved_at  # busy for too long without a step: activity no longer counts
     elif t.get("activity") != activity:  # still doing things, such as a long validation: restart the clock
         t["activity"], t["fp_at"] = activity, time.time()
+        t.pop("stall_logged", None)
         t["notified"] = [c for c in t.get("notified", []) if not c.startswith("stalled-")]
         return
     n = int((time.time() - t["fp_at"]) // STALL)
     if n >= 1:
+        if not t.get("stall_logged"):
+            t["stall_logged"] = True
+            record(out, t, "stall", "stalled", f"no progress for {n * STALL // 60} min (worker state {wstate}, "
+                                               f"validator state {vstate})")
         notify(out, t, f"stalled-{t['status']}-{t['round']}-{n}",
                f"{t['key']} has shown no progress for {n * STALL // 60} min ({t['status']}, round {t['round']}, "
                f"worker state {wstate}, validator state {vstate}). Look before asking the user: `hc read {who}`.")
@@ -949,6 +988,7 @@ def handle_reject(st, t, out, labels):
     wake_worker(st, t, f"[validator] {findings}")
     t["handed_sha"] = reviewed or head or t.get("handed_sha")
     t["status"] = "implementing"
+    record(out, t, "retry", "rejected", findings[:500])
 
 
 ENV_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{2,40}$")
@@ -1307,7 +1347,19 @@ def cmd_retry(a):
     t["status"], t["notified"], t["waiting"] = "implementing", [], {}
     last = f"\nThe validator's last findings were:\n{t['last_findings']}" if t.get("last_findings") else ""
     wake_worker(st, t, f"[orchestrator] {a.message}{last}")
+    out = {}
+    record(out, t, "retry", "command", a.message[:500])
+    flush_events(st, out)
     save(st)
+
+
+def cmd_asked(a):
+    """Log that the orchestrator had to ask the user something the engine cannot see (a permission prompt, a stall
+    it could not fix). Only appends to the event log, so it is safe while a watch runs."""
+    st = load()
+    out = {}
+    record(out, find_task(st, a.key), "needs_user", "orchestrator", a.reason[:500])
+    flush_events(st, out)
 
 
 def self_term():
@@ -1432,7 +1484,10 @@ def cmd_revalidate(a):
     if t["status"] not in ("pr_open", "in_review", "stuck"):
         sys.exit(f"{t['id']} is {t['status']}: only tasks with a PR waiting (pr_open, in_review, stuck) can be re-validated")
     t["status"] = "validating"
-    launch_validator(st, t)  # wakes the validator if it is alive, else starts a new one
+    out = {"notify": []}
+    record(out, t, "retry", "revalidate", "the validator was asked to run again")
+    launch_validator(st, t, out)  # wakes the validator if it is alive, else starts a new one
+    flush_events(st, out)
     save(st)
     print(f"re-validating {t['id']}")
 
@@ -1557,6 +1612,7 @@ def main():
     p = sp.add_parser("tick"); p.set_defaults(f=cmd_tick, every=0)
     sp.add_parser("status").set_defaults(f=cmd_status)
     p = sp.add_parser("set-ticket", aliases=["set-jira"]); p.add_argument("key"); p.add_argument("to"); p.set_defaults(f=cmd_set_ticket)
+    p = sp.add_parser("asked"); p.add_argument("key"); p.add_argument("reason"); p.set_defaults(f=cmd_asked)
     p = sp.add_parser("retry"); p.add_argument("key"); p.add_argument("message"); p.add_argument("--keep-rounds", action="store_true"); p.set_defaults(f=cmd_retry)
     p = sp.add_parser("signal"); p.add_argument("what", choices=["impl_done", "blocked", "pr_open", "reject", "needs_creds", "needs_user", "env_ready", "review_handled", "scratch"])
     p.add_argument("--pr"); p.add_argument("--dir"); p.add_argument("--note"); p.add_argument("--env"); p.add_argument("--worker"); p.add_argument("--findings"); p.set_defaults(f=cmd_signal)
