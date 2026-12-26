@@ -156,6 +156,23 @@ On a ready PR the engine polls for comments from the review bot and wakes the wo
 
 `pending` → `implementing` → `validating` → `pr_open` (draft) → `in_review` (you mark it ready) → `merged` → `completed` (Jira Done, worktree and tabs removed). Rejections and CI failures loop back to `implementing`; after 3 rounds the task is `stuck` and the orchestrator asks you.
 
+## Friction log
+
+Each run keeps `events.jsonl` next to its `state.json`. It is only ever appended to, so a retry (which resets the round count and the sent notices) does not erase the past. One JSON object per line:
+
+```json
+{"at": "2026-01-05T10:20:00Z", "task": "AB-1", "type": "retry", "code": "rejected", "reason": "...", "status": "implementing", "round": 1}
+```
+
+| `type` | When | `code` |
+|---|---|---|
+| `needs_user` | a question, missing credentials, a blocked or stuck task, someone's review comments, a closed PR, anything only you can clean up, and whatever the orchestrator logs with `orch.py asked` | the notice code (`needs-user-*`, `stuck-*`...), or `orchestrator` |
+| `stall` | a task stopped making progress (once per stall, not per repeated notice), a lost brief or a session that is gone | `stalled`, `brief-lost`, `worker-gone`... |
+| `retry` | a validator rejection, failed CI, `orch.py retry` or `revalidate` | `rejected`, `ci`, `command`, `revalidate` |
+| `problem` | every other notice (conflicts, failed pushes, engine errors) | the notice code |
+
+Count with, for example, `jq -r .type events.jsonl | sort | uniq -c`. A run started before the log existed gets it from its next event on.
+
 ## Files
 
 - Agents: `~/dotfiles/claude/.claude/agents/`

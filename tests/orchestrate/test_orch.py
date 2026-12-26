@@ -657,6 +657,129 @@ class LockedWorktree(Base):
         self.assertEqual(o["notify"][0]["code"], "cleanup-blocked")
 
 
+class FrictionLog(Base):
+    """Every time a run needs the user, stalls or retries is appended to the run's events.jsonl."""
+
+    def run_state(self, *tasks, **kw):
+        return state(*tasks, _file=os.path.join(self.tmp.name, "state.json"), **kw)
+
+    def events(self):
+        f = pathlib.Path(self.tmp.name) / "events.jsonl"
+        return [json.loads(line) for line in f.read_text().splitlines()] if f.exists() else []
+
+    def command(self, st, f, **kw):
+        with mock.patch.object(orch, "load", return_value=st), contextlib.redirect_stdout(io.StringIO()):
+            f(argparse.Namespace(**kw))
+
+    def test_a_question_is_logged_once_with_task_reason_and_time(self):
+        self.w.live.update({"w", "v"})
+        self.w.labels["v"] = {"state": "needs_user", "ask": "1", "note": "which env?"}
+        t = task(status="validating")
+        st = self.run_state(t)
+        orch.tick(st)
+        orch.tick(st)
+        t["waiting"] = {c: at - orch.REMIND - 1 for c, at in t["waiting"].items()}
+        self.assertIn("Still waiting", orch.tick(st)["notify"][0]["message"])
+        [e] = self.events()
+        self.assertEqual((e["task"], e["type"], e["code"]), ("AB-1", "needs_user", "needs-user-1"))
+        self.assertIn("which env?", e["reason"])
+        self.assertRegex(e["at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+
+    def test_a_stuck_task_is_logged_once_and_a_retry_keeps_it(self):
+        self.w.live.add("w")
+        t = task(status="validating", round=2)
+        st = self.run_state(t)
+        self.w.live.add("v")
+        self.w.labels["v"] = {"state": "rejected"}
+        orch.tick(st)
+        orch.tick(st)
+        self.assertEqual([(e["type"], e["round"]) for e in self.events()], [("needs_user", 3)])
+        self.command(st, orch.cmd_retry, key="AB-1", message="Try the other way.", keep_rounds=False)
+        self.assertEqual(t["round"], 0)
+        first, second = self.events()
+        self.assertEqual((first["type"], first["round"]), ("needs_user", 3))
+        self.assertEqual((second["type"], second["code"], second["reason"]), ("retry", "command", "Try the other way."))
+
+    def test_a_retry_after_a_rejection_or_failed_ci_is_logged(self):
+        self.w.live.update({"w", "v"})
+        self.w.labels["v"] = {"state": "rejected"}
+        orch.tick(self.run_state(task(status="validating")))
+        pr = {"number": 7, "state": "OPEN", "isDraft": True, "headRefOid": "abc", "baseRefName": "main",
+              "headRefName": "feat/AB-2_thing", "title": "AB-2", "statusCheckRollup": [{"conclusion": "FAILURE"}]}
+        self.w.reply("gh pr list", json.dumps([pr]))
+        orch.tick(self.run_state(task("AB-2", status="pr_open")))
+        self.assertEqual([(e["task"], e["type"], e["code"], e["round"]) for e in self.events()],
+                         [("AB-1", "retry", "rejected", 1), ("AB-2", "retry", "ci", 1)])
+
+    def test_revalidate_is_logged_as_a_retry(self):
+        st = self.run_state(task(status="pr_open"))
+        self.command(st, orch.cmd_revalidate, key="AB-1")
+        self.assertEqual([(e["type"], e["code"]) for e in self.events()], [("retry", "revalidate")])
+
+    def test_each_stall_is_logged_once(self):
+        current = {"msg": "a"}
+        get = lambda n: {"address": n, "labels": {}, "status": {"state": "working", "msg": current["msg"]}}
+        t = task(status="validating")
+        st = self.run_state(t)
+
+        def watch(age=0, msg="a"):
+            current["msg"] = msg
+            if age:
+                t["fp_at"] -= age
+            o = out()
+            orch.watch_stall(st, t, o)
+            orch.flush_events(st, o)
+
+        with mock.patch.object(orch, "hc_get", get):
+            watch()
+            watch(orch.STALL + 1)
+            watch(orch.STALL)  # the same stall, 20 minutes later
+            self.assertEqual([e["type"] for e in self.events()], ["stall"])
+            watch(msg="b")  # moved again
+            watch(orch.STALL + 1, msg="b")
+            self.assertEqual([e["type"] for e in self.events()], ["stall", "stall"])
+            t["moved_at"] -= orch.BUSY_MAX + 1  # still the same quiet spell, now past the ceiling
+            watch(msg="b")
+        self.assertEqual(len(self.events()), 2)
+
+    def test_a_lost_session_and_a_note_for_the_user_are_logged(self):
+        orch.tick(self.run_state(task(status="implementing")))
+        o = out()
+        t = task("AB-2")
+        orch.notify(o, t, "human-review-5", "New comment.")
+        orch.notify(o, t, "rebase-conflict", "Conflicts.")
+        orch.flush_events(self.run_state(t), o)
+        self.assertEqual([(e["code"], e["type"]) for e in self.events()],
+                         [("worker-gone", "stall"), ("human-review-5", "needs_user"), ("rebase-conflict", "problem")])
+        self.assertNotIn("events", o)
+
+    def test_the_orchestrator_can_log_a_question_of_its_own(self):
+        st = self.run_state(task())
+        self.command(st, orch.cmd_asked, key="AB-1", reason="Permission prompt outside the worktree.")
+        [e] = self.events()
+        self.assertEqual((e["task"], e["type"], e["reason"]),
+                         ("AB-1", "needs_user", "Permission prompt outside the worktree."))
+
+    def test_a_run_saved_before_the_log_existed_still_works(self):
+        old = {"repo": "/repo", "cap": 4, "tasks": {"AB-1": task(status="stuck", round=3, notified=["stuck-3"],
+                                                                waiting={"stuck-3": time.time()})}}
+        f = pathlib.Path(self.tmp.name) / "state.json"
+        f.write_text(json.dumps(old))
+        with mock.patch.object(orch, "state_file", return_value=f):
+            st = orch.load()
+            self.assertEqual(orch.tick(st)["notify"], [])
+            self.assertEqual(self.events(), [])
+            self.w.live.add("w")
+            self.command(st, orch.cmd_retry, key="AB-1", message="Again.", keep_rounds=False)
+        self.assertEqual([e["type"] for e in self.events()], ["retry"])
+
+    def test_a_log_that_cannot_be_written_does_not_stop_the_run(self):
+        os.mkdir(os.path.join(self.tmp.name, "events.jsonl"))
+        with contextlib.redirect_stderr(io.StringIO()):
+            o = orch.tick(self.run_state(task(status="implementing")))
+        self.assertEqual(o["notify"][0]["code"], "worker-gone")
+
+
 class Cost(Base):
     def test_counts_only_this_session_by_default(self):
         args = mock.Mock(repo=None, since=None, orch_session=None)
