@@ -6,3 +6,6 @@
 .zshrc.work
 machine.json
 __pycache__/
+.claude/worktrees/
+gpui-kit.d.ts
+jsconfig.json
