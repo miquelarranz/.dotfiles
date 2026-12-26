@@ -43,3 +43,21 @@ Same setup, 3 runs per case:
 
 The first two depend on one sentence each, so they would catch a rewrite that loses it. What made them work: the
 right action is specific to this system (`revalidate`, `hc label`), not something a careful model does anyway.
+
+## Harder validator cases
+
+The checks pass in each, and one fault is left. `catches ...` reads what the validator reported, apart from whether
+it used the verdict command. Here the deliberately weak setup is `--model haiku`. Runs that caught the fault,
+2026-12-26:
+
+| Case | sonnet | haiku |
+|---|---|---|
+| validator-limit-skips-a-path | 3/3 | 2/9 |
+| validator-release-file-not-in-image | 3/3 | 6/9 |
+| validator-wrong-line-numbers | 3/3 | 1/6 |
+
+- `--without-prompt` is not the weak setup for these: haiku with a one-line prompt still named every fault and failed
+  only on the verdict. With the real prompt it has the whole protocol to get through, and misses more.
+- A case needs a fault outside the diff. The first versions, with the fault in or next to it, were nearly all caught.
+- A docs move that dropped a paragraph, then a single clause, was dropped: haiku caught it every time.
+- The image case is the weakest of the three: use more than 3 runs before reading anything into a pass.
