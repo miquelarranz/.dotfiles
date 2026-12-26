@@ -780,6 +780,165 @@ class FrictionLog(Base):
         self.assertEqual(o["notify"][0]["code"], "worker-gone")
 
 
+class History(Base):
+    """One row per run in a local history file: cost per role, rounds, friction and fixes after the PR opened."""
+
+    T0 = 1_800_000_000  # the run's start
+
+    def setUp(self):
+        super().setUp()
+        root = pathlib.Path(self.tmp.name)
+        self.projects, self.runs = root / "projects", root / "state" / "runs"
+        for name, value in (("PROJECTS", self.projects), ("STATE_ROOT", self.runs),
+                            ("load_prices", lambda: {"m": {"input": 1, "output": 1, "cache_read": 1, "cache_write": 1}})):
+            p = mock.patch.object(orch, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.pr(7)
+
+    def pr(self, n, *commits, at=600):
+        iso = lambda s: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.T0 + s))
+        self.w.reply(f"gh pr view {n} ", json.dumps({"createdAt": iso(at), "commits": [
+            {"authoredDate": iso(s), "messageHeadline": msg} for s, msg in commits]}))
+
+    def transcript(self, folder, sid, agent, *entries, sub=""):
+        d = self.projects / folder
+        f = d / sid / "subagents" / f"{sub}.jsonl" if sub else d / f"{sid}.jsonl"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        lines = [{"type": "agent-setting", "agentSetting": agent}] if agent else []
+        for i, (offset, tokens, text) in enumerate(entries):
+            content = [{"type": "text", "text": text}]
+            if text.startswith("python3 "):
+                content = [{"type": "tool_use", "id": f"{sid}{i}", "name": "Bash", "input": {"command": text}}]
+            lines.append({"timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.T0 + offset)),
+                          "message": {"id": f"{sid}{sub}{i}", "model": "m", "content": content,
+                                      "usage": {"output_tokens": tokens}}})
+        f.write_text("".join(json.dumps(x, separators=(",", ":")) + "\n" for x in lines))
+
+    def run_state(self, run="r1", started=0, events=(), logged=True, save=True, **kw):
+        t = task(status="completed", prs=[7], **kw)
+        st = {"run": run, "root": "/code", "bases": {"/repo": "main"}, "cap": 4, "started": self.T0 + started,
+              "tasks": {t["id"]: t}}
+        if logged:
+            st["friction_log"] = True
+        d = self.runs / run
+        d.mkdir(parents=True, exist_ok=True)
+        if events:
+            (d / "events.jsonl").write_text("".join(json.dumps({"type": e}) + "\n" for e in events))
+        if save:
+            (d / "state.json").write_text(json.dumps(st))
+        return {**st, "_file": str(d / "state.json")}
+
+    def sessions(self, run="r1", at=0):
+        verdict = "python3 ~/.claude/skills/orchestrate/scripts/orch.py signal "
+        wt = "-repo--claude-worktrees-AB-1"
+        self.transcript(wt, f"wk{run}", "worker", (at + 100, 1_000_000, "hi"))
+        self.transcript(wt, f"va{run}", "validator", (at + 200, 1_000_000, verdict + "reject --worker w"),
+                        (at + 300, 1_000_000, verdict + "pr_open --pr 7"))
+        self.transcript("-code", f"or{run}", "orchestrator", (at - 50, 500_000, "intake"),
+                        (at + 10, 500_000, f"tasks written\nrun {run}: 1 tasks in 1 repo(s)"))
+
+    def rows(self):
+        return {r["run"]: r for r in orch.history_load()}
+
+    def test_a_finished_run_adds_one_row(self):
+        self.sessions()
+        self.pr(7, (500, "feat: the work"), (700, "fix: review finding"), (800, "Merge branch 'main'"))
+        st = self.run_state(events=["retry", "needs_user", "retry"])
+        self.assertTrue(orch.tick(st)["finished"])
+        orch.tick(st)
+        [r] = orch.history_load()
+        self.assertEqual((r["run"], r["finished"], r["tasks"], r["validation_rounds"], r["fixes_after_pr"]),
+                         ("r1", True, 1, 2, 1))
+        self.assertEqual(r["friction"], {"needs_user": 1, "stall": 0, "retry": 2, "problem": 0})
+        self.assertEqual({k: v["usd"] for k, v in r["cost"].items()},
+                         {"total": 4.0, "worker": 1.0, "validator": 2.0, "orchestrator": 1.0})
+        self.assertEqual(r["note"], "")
+
+    def test_subagents_count_for_the_role_that_started_them(self):
+        self.sessions()
+        self.transcript("-repo--claude-worktrees-AB-1", "wkr1", "", (150, 1_000_000, "search"), sub="agent-1")
+        orch.tick(self.run_state())
+        self.assertEqual(self.rows()["r1"]["cost"]["worker"]["usd"], 2.0)
+
+    def test_what_cannot_be_recovered_is_unknown_not_zero(self):
+        self.w.reply("gh pr view", code=1)
+        st = self.run_state(logged=False)  # no transcripts, no friction log, GitHub does not answer
+        orch.tick(st)
+        r = self.rows()["r1"]
+        self.assertEqual((r["validation_rounds"], r["friction"], r["fixes_after_pr"]), ("unknown",) * 3)
+        self.assertEqual(r["cost"], {k: "unknown" for k in ("total", "worker", "validator", "orchestrator")})
+
+    def test_a_model_without_a_price_keeps_its_tokens_and_has_unknown_dollars(self):
+        self.sessions()
+        with mock.patch.object(orch, "load_prices", lambda: {}):
+            orch.tick(self.run_state())
+        worker = self.rows()["r1"]["cost"]["worker"]
+        self.assertEqual((worker["usd"], worker["models"]["m"]["output"]), ("unknown", 1_000_000))
+
+    def test_the_note_is_one_line_and_survives_a_backfill(self):
+        self.sessions()
+        self.run_state()
+        with contextlib.redirect_stdout(io.StringIO()):
+            orch.cmd_note(argparse.Namespace(run_id="r1", text="too many\nprompts"))
+            orch.cmd_history(argparse.Namespace(action="backfill", refresh=True))
+        self.assertEqual(self.rows()["r1"]["note"], "too many prompts")
+
+    def test_backfill_fills_past_runs_and_does_not_touch_their_state(self):
+        self.sessions("r1")
+        self.sessions("r2", at=10_000)  # the same ticket key again, later
+        self.run_state("r1", logged=False)
+        self.run_state("r2", started=10_000)
+        before = {f: f.read_bytes() for f in self.runs.rglob("*") if f.is_file()}
+        with contextlib.redirect_stdout(io.StringIO()):
+            orch.cmd_history(argparse.Namespace(action="backfill", refresh=False))
+        self.assertEqual({f: f.read_bytes() for f in before}, before)
+        rows = self.rows()
+        self.assertEqual([rows[r]["cost"]["worker"]["usd"] for r in ("r1", "r2")], [1.0, 1.0])
+        self.assertEqual([rows[r]["validation_rounds"] for r in ("r1", "r2")], [2, 2])
+
+    def test_an_untimestamped_copy_of_a_verdict_is_not_counted_in_a_later_run(self):
+        self.sessions("r1")
+        self.sessions("r2", at=10_000)  # the same ticket key again
+        f = self.projects / "-repo--claude-worktrees-AB-1" / "var1.jsonl"
+        verdicts = [json.loads(x) for x in f.read_text().splitlines()[1:]]
+        with f.open("a") as out_:  # the request copies Claude Code keeps have no timestamp
+            for v in verdicts:
+                out_.write(json.dumps({"type": "api-request-blob", "message": v["message"]}) + "\n")
+        self.run_state("r1")
+        self.run_state("r2", started=10_000)
+        with contextlib.redirect_stdout(io.StringIO()):
+            orch.cmd_history(argparse.Namespace(action="backfill", refresh=False))
+        self.assertEqual([self.rows()[r]["validation_rounds"] for r in ("r1", "r2")], [2, 2])
+
+    def test_one_orchestrator_session_is_split_between_its_runs(self):
+        self.sessions("r1")
+        self.transcript("-code", "orr1", "orchestrator", (-50, 500_000, "intake"),
+                        (10, 500_000, "run r1: 1 tasks"), (10_010, 3_000_000, "run r2: 1 tasks"))
+        os.utime(self.run_state("r1")["_file"], (self.T0 + 1000, self.T0 + 1000))
+        self.run_state("r2", started=10_000)
+        with contextlib.redirect_stdout(io.StringIO()):
+            orch.cmd_history(argparse.Namespace(action="backfill", refresh=False))
+        self.assertEqual([self.rows()[r]["cost"]["orchestrator"]["usd"] for r in ("r1", "r2")], [1.0, 3.0])
+
+    def test_a_refresh_after_transcripts_are_deleted_keeps_what_was_known(self):
+        self.sessions()
+        self.run_state()
+        with contextlib.redirect_stdout(io.StringIO()):
+            orch.cmd_history(argparse.Namespace(action="backfill", refresh=False))
+            for f in self.projects.rglob("*.jsonl"):
+                f.unlink()
+            orch.cmd_history(argparse.Namespace(action="backfill", refresh=True))
+        self.assertEqual(self.rows()["r1"]["cost"]["total"]["usd"], 4.0)
+
+    def test_the_table_says_unknown(self):
+        orch.tick(self.run_state(logged=False))
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            orch.cmd_history(argparse.Namespace(action="show", refresh=False))
+        self.assertIn("unknown", buf.getvalue())
+
+
 class Cost(Base):
     def test_counts_only_this_session_by_default(self):
         args = mock.Mock(repo=None, since=None, orch_session=None)
