@@ -1107,12 +1107,14 @@ def sessions(project_dir, role=None, only=None):
 
 
 def entries(transcript, window=None):
-    """(raw line, parsed entry) of a transcript; `window` (from, to) in epoch seconds drops entries outside it."""
+    """(raw line, parsed entry) of a transcript; `window` (from, to) in epoch seconds keeps only entries of that time.
+    Entries without a timestamp are copies of timestamped ones, so a windowed read skips them: they would count in
+    every window."""
     with open(transcript, errors="replace") as f:
         for line in f:
             try:
                 d = json.loads(line)
-                if window and d.get("timestamp") and not window[0] <= epoch(d["timestamp"]) < window[1]:
+                if window and not (d.get("timestamp") and window[0] <= epoch(d["timestamp"]) < window[1]):
                     continue
             except (ValueError, AttributeError):
                 continue

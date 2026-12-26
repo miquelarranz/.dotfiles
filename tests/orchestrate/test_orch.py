@@ -897,6 +897,20 @@ class History(Base):
         self.assertEqual([rows[r]["cost"]["worker"]["usd"] for r in ("r1", "r2")], [1.0, 1.0])
         self.assertEqual([rows[r]["validation_rounds"] for r in ("r1", "r2")], [2, 2])
 
+    def test_an_untimestamped_copy_of_a_verdict_is_not_counted_in_a_later_run(self):
+        self.sessions("r1")
+        self.sessions("r2", at=10_000)  # the same ticket key again
+        f = self.projects / "-repo--claude-worktrees-AB-1" / "var1.jsonl"
+        verdicts = [json.loads(x) for x in f.read_text().splitlines()[1:]]
+        with f.open("a") as out_:  # the request copies Claude Code keeps have no timestamp
+            for v in verdicts:
+                out_.write(json.dumps({"type": "api-request-blob", "message": v["message"]}) + "\n")
+        self.run_state("r1")
+        self.run_state("r2", started=10_000)
+        with contextlib.redirect_stdout(io.StringIO()):
+            orch.cmd_history(argparse.Namespace(action="backfill", refresh=False))
+        self.assertEqual([self.rows()[r]["validation_rounds"] for r in ("r1", "r2")], [2, 2])
+
     def test_one_orchestrator_session_is_split_between_its_runs(self):
         self.sessions("r1")
         self.transcript("-code", "orr1", "orchestrator", (-50, 500_000, "intake"),
