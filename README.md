@@ -15,7 +15,7 @@ Works on macOS and on apt-based Linux (Ubuntu). `bootstrap.sh` installs the tool
 
 | Package | How it is installed | Contents |
 |---|---|---|
-| `claude` | stow symlinks | `CLAUDE.md`, status line script, skills (`investigate`, `orchestrate`, tracker skills, ...), agents, hooks |
+| `claude` | stow symlinks | `CLAUDE.md`, status line script, skills (`investigate`, `orchestrate`, `scorecard`, tracker skills, ...), agents, hooks |
 | `git` | stow symlinks | `.gitconfig` (identity comes from an untracked `~/.gitconfig.local`), global ignore |
 | `zsh` | stow symlinks | `.zshrc`, `.zprofile` (machine-specific and secret settings go in an untracked `~/.zshrc.work`) |
 | `ccstatusline` | stow symlinks | settings |

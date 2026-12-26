@@ -186,6 +186,8 @@ The engine adds the row when a run finishes. `orch.py history` prints the table,
 | friction: needs_user, stall, retry, problem | the friction log |
 | fixes after the PR opened | GitHub: commits of the PR written after it was opened, merges not counted |
 
+`/scorecard` (`orch.py scorecard`) shows it at a glance and changes nothing: the runs in progress with their `status` table, whether cost and friction per task are going up or down, and the last 10 runs. The trend compares the last 5 finished runs with the 5 before (fewer when there are fewer); a change within 10% is `steady`, and unknown values are left out. A run is in progress when it is unfinished and either watched or changed in the last 24 hours.
+
 A value that cannot be recovered is `unknown`, never 0: transcripts Claude Code has already deleted (after 30 days by default), runs older than the friction log, a repo or PR that cannot be read. `backfill --refresh` rebuilds every row and keeps your notes and whatever was known before. Commits amended after the PR opened keep their first date and are not counted.
 
 ## Files

@@ -22,6 +22,7 @@ Commands (run from the orchestrator's terminal; the run is bound to it. Add --ru
   cost [--repo PATH] [--since EPOCH]            token totals (dollars if prices.json is filled)
   history [backfill [--refresh]]                one row per run (cost per role, rounds, friction, fixes); backfill adds past runs
   note RUN "what annoyed me"                    the user's one-line note on a run
+  scorecard                                     runs in progress, cost and friction trend, latest runs (only reads)
   adopt-v1 <v1 state.json> [--out tasks.json]   convert an orchestrate (v1) run into a tasks.json for init
   revalidate KEY                                run the validator again on a task whose PR is already open (wakes the live validator, which keeps its old instructions; kill it first for a fresh session)
   envs                                          each task's own ephemeral env (created by its validator, deleted after merge)
@@ -181,7 +182,10 @@ def state_file():
 
 
 def load():
-    p = state_file()
+    return read_state(state_file())
+
+
+def read_state(p):
     st = json.loads(p.read_text())
     st["_file"] = str(p)
     for t in st.get("tasks", {}).values():  # runs saved before trackers were generic used jira_* fields
@@ -1250,7 +1254,7 @@ class Past:
         self.runs = {}
         for f in STATE_ROOT.glob("*/state.json"):
             try:
-                self.runs[f.parent.name] = {**json.loads(f.read_text()), "_file": str(f)}
+                self.runs[f.parent.name] = read_state(f)
             except (OSError, ValueError) as e:
                 print(f"warning: skipped run {f.parent.name}: {e}", file=sys.stderr)
         if current:
@@ -1451,9 +1455,13 @@ def cmd_history(a):
                     print(f"warning: skipped run {run}: {type(e).__name__}: {e}", file=sys.stderr)
         print(f"{added} run(s) written to {history_file()}, {skipped} left alone (already there, or still running)")
         return
+    print_history(history_load())
+
+
+def print_history(rows):
     print(f"{'run':16} {'tasks':>5} {'total':>11} {'worker':>11} {'validator':>11} {'orchestr.':>11} {'rounds':>7} "
           f"{'ask/stall/retry/problem':>23} {'fixes':>7}  note")
-    for r in history_load():
+    for r in rows:
         f = r["friction"]
         f = f if f == UNKNOWN else "/".join(str(f.get(k, 0)) for k in FRICTION)
         c = {k: cell_cost(v) for k, v in r["cost"].items()}
@@ -1472,6 +1480,91 @@ def cmd_note(a):
             rows[a.run_id] = history_row(past.runs[a.run_id], past)
         rows[a.run_id]["note"] = " ".join(a.text.split())
     print(f"noted on {a.run_id}")
+
+
+# ---------------------------------------------------------------- scorecard
+# What the /scorecard skill prints: live runs, trend and latest runs. Only reads.
+TREND_RUNS = 5       # the last runs compared with as many before them
+STEADY = 0.10        # a smaller relative change is neither up nor down
+LATEST = 10          # runs listed
+ACTIVE = 24 * 3600   # an unfinished run without a watch counts as in progress this long after its last change
+BARS = "▁▂▃▄▅▆▇█"
+
+
+def trend_line(label, points, fmt):
+    """`points` are (value, tasks) per run, oldest first. Compared per task, because runs differ in size."""
+    k = min(TREND_RUNS, len(points) // 2)
+    if not k:
+        return f"  {label:18} not enough data ({len(points)} finished run(s) with a known value, 2 needed)"
+
+    def per_task(part):
+        return sum(v for v, _ in part) / max(1, sum(n for _, n in part))
+
+    before, last = per_task(points[-2 * k:-k]), per_task(points[-k:])
+    if last == before or (before and abs(last - before) / before <= STEADY):
+        way = "steady"
+    else:
+        way = "going up" if last > before else "going down"
+    shown = [v / max(1, n) for v, n in points[-4 * TREND_RUNS:]]
+    top = max(shown)
+    bars = "".join(BARS[round(v / top * (len(BARS) - 1)) if top else 0] for v in shown)
+    return f"  {label:18} {way:11} {fmt(before)} -> {fmt(last)}  (last {k} runs against the {k} before)  {bars}"
+
+
+def print_trend(rows):
+    done = sorted((r for r in rows if r["finished"]), key=lambda r: r["started"])
+    if not done:
+        print("  No data for a trend: there is no finished run in the history.")
+        return
+    costed = [(r["cost"]["total"], r["tasks"]) for r in done if r["cost"]["total"] != UNKNOWN]
+    usd = [c["usd"] if c["usd"] != UNKNOWN else dollars(c["models"], load_prices()) for c, _ in costed]
+    if None in usd:  # a model without a price: compare tokens, never a mix of the two
+        cost = [(sum(a["input"] + a["output"] + a["cache_write"] for a in c["models"].values()), n) for c, n in costed]
+        fmt = lambda v: f"{v / 1e6:,.1f}M tok"
+        note = "  (cost is in new tokens: prices.json lacks a model that was used)"
+    else:
+        note = ""
+        cost = [(v, n) for v, (_, n) in zip(usd, costed)]
+        fmt = lambda v: f"${v:,.2f}"
+    print(trend_line("cost per task", cost, fmt) + note)
+    friction = [(sum(r["friction"].values()), r["tasks"]) for r in done if r["friction"] != UNKNOWN]
+    print(trend_line("friction per task", friction, lambda v: f"{v:.1f}"))
+
+
+def print_live():
+    older = []
+    shown = False
+    for run, st in sorted(Past().runs.items()):
+        try:
+            if all(t["status"] == "completed" for t in st["tasks"].values()):
+                continue
+            watching = watched(st)
+            age = time.time() - os.path.getmtime(st["_file"])
+            if not watching and age > ACTIVE:
+                older.append(run)
+                continue
+            shown = True
+            print_status(st)
+            print("  being watched" if watching else f"  not watched, last change {age / 60:,.0f} min ago")
+        except Exception as e:  # one broken run must not hide the rest
+            print(f"  run {run} could not be read: {type(e).__name__}: {e}")
+    if not shown:
+        print("  No run is in progress.")
+    if older:
+        print(f"  {len(older)} older unfinished run(s): {', '.join(older)}")
+
+
+def cmd_scorecard(a):
+    rows = history_load()
+    print("RUNNING NOW")
+    print_live()
+    print("\nTREND")
+    print_trend(rows)
+    print("\nLATEST RUNS")
+    if not rows:
+        print("  No run history yet (`orch.py history backfill` adds past runs).")
+        return
+    print_history(sorted(rows, key=lambda r: r["started"])[-LATEST:])
 
 
 # ---------------------------------------------------------------- commands
@@ -1630,7 +1723,10 @@ def _tick_loop(a, loop):
 
 
 def cmd_status(a):
-    st = load()
+    print_status(load())
+
+
+def print_status(st):
     rows = run_cost_rows(st)
     repos = sorted({trepo(st, t) for t in st["tasks"].values()})
     print(f"run {st['run']}  cap {st['cap']}  repos: {', '.join(os.path.basename(r) for r in repos)}")
@@ -1948,6 +2044,7 @@ def main():
     p = sp.add_parser("history"); p.add_argument("action", nargs="?", choices=["show", "backfill"], default="show")
     p.add_argument("--refresh", action="store_true", help="backfill: rebuild rows that exist; notes and known values are kept")
     p.set_defaults(f=cmd_history)
+    sp.add_parser("scorecard").set_defaults(f=cmd_scorecard)
     p = sp.add_parser("note"); p.add_argument("run_id"); p.add_argument("text"); p.set_defaults(f=cmd_note)
     a = ap.parse_args()
     RUN_ARG = a.run

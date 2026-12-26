@@ -939,6 +939,124 @@ class History(Base):
         self.assertIn("unknown", buf.getvalue())
 
 
+class Scorecard(Base):
+    T0 = 1_700_000_000
+
+    def setUp(self):
+        super().setUp()
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.root = pathlib.Path(d.name)
+        self.runs = self.root / "state" / "runs"
+        for name, value in (("STATE_ROOT", self.runs), ("PROJECTS", self.root / "projects")):
+            p = mock.patch.object(orch, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def history(self, *specs):
+        """One finished row per (cost in dollars, friction events), oldest first, two tasks each."""
+        rows = []
+        for i, (usd, events, *finished) in enumerate(specs):
+            friction = events if events == "unknown" else {"needs_user": events, "stall": 0, "retry": 0, "problem": 0}
+            cost = "unknown" if usd == "unknown" else {"usd": usd, "models": {}}
+            rows.append({"run": f"r{i:02}", "started": f"2026-01-{i + 1:02}T00:00:00Z",
+                         "finished": finished[0] if finished else True, "tasks": 2,
+                         "cost": {k: cost for k in ("total", "worker", "validator", "orchestrator")},
+                         "validation_rounds": 2, "friction": friction, "fixes_after_pr": 0, "note": ""})
+        orch.history_file().parent.mkdir(parents=True, exist_ok=True)
+        orch.history_file().write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+    def live(self, run, status="implementing", age=0):
+        d = self.runs / run
+        d.mkdir(parents=True, exist_ok=True)
+        t = task(status=status)
+        (d / "state.json").write_text(json.dumps(
+            {"run": run, "root": "/code", "bases": {"/repo": "main"}, "cap": 4, "started": self.T0,
+             "tasks": {t["id"]: t}}))
+        os.utime(d / "state.json", (time.time() - age,) * 2)
+
+    def scorecard(self):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            orch.cmd_scorecard(argparse.Namespace())
+        return buf.getvalue()
+
+    def line(self, text, start):
+        return next(x for x in text.splitlines() if x.strip().startswith(start))
+
+    def test_cost_and_friction_say_which_way_they_go(self):
+        self.history((8, 0), (8, 0), (2, 4), (2, 4))
+        text = self.scorecard()
+        cost, friction = self.line(text, "cost per task"), self.line(text, "friction per task")
+        self.assertIn("going down", cost)
+        self.assertIn("$4.00 -> $1.00", cost)
+        self.assertIn("going up", friction)
+        self.assertIn("0.0 -> 2.0", friction)
+
+    def test_a_small_change_is_steady(self):
+        self.history((10, 2), (10.5, 2))
+        text = self.scorecard()
+        self.assertIn("steady", self.line(text, "cost per task"))
+        self.assertIn("steady", self.line(text, "friction per task"))
+
+    def test_only_the_last_runs_are_compared_and_unfinished_or_unknown_ones_are_left_out(self):
+        self.history((100, 9), *[(4, 1)] * 5, *[(8, 1)] * 5, (900, 90, False), ("unknown", "unknown"))
+        cost = self.line(self.scorecard(), "cost per task")
+        self.assertIn("$2.00 -> $4.00", cost)
+        self.assertIn("last 5 runs against the 5 before", cost)
+
+    def test_one_run_is_not_enough_for_a_trend(self):
+        self.history((4, 1))
+        text = self.scorecard()
+        self.assertIn("not enough data", self.line(text, "cost per task"))
+        self.assertIn("not enough data", self.line(text, "friction per task"))
+
+    def test_the_latest_runs_are_listed(self):
+        self.history(*[(4, 1)] * 12)
+        text = self.scorecard()
+        self.assertIn("r11", text)
+        self.assertNotIn("r01", text)
+
+    def test_a_run_in_progress_shows_its_tasks_and_old_or_finished_ones_do_not(self):
+        self.live("now-run")
+        self.live("done-run", status="completed")
+        self.live("old-run", age=3 * 86400)
+        text = self.scorecard()
+        self.assertIn("run now-run", text)
+        self.assertIn("implementing", text)
+        self.assertNotIn("done-run", text)
+        self.assertNotIn("run old-run", text)
+        self.assertIn("1 older unfinished run(s): old-run", text)
+
+    def test_without_a_price_the_cost_trend_is_in_tokens_and_says_why(self):
+        self.history((4, 1), (4, 1))
+        rows = [json.loads(x) for x in orch.history_file().read_text().splitlines()]
+        for r, out_tokens in zip(rows, (2_000_000, 8_000_000)):
+            r["cost"]["total"] = {"usd": "unknown", "models": {"new-model": {
+                "input": 0, "output": out_tokens, "cache_read": 0, "cache_write": 0}}}
+        orch.history_file().write_text("".join(json.dumps(r) + "\n" for r in rows))
+        cost = self.line(self.scorecard(), "cost per task")
+        self.assertIn("1.0M tok -> 4.0M tok", cost)
+        self.assertIn("prices.json lacks a model", cost)
+
+    def test_no_data_is_said_clearly(self):
+        text = self.scorecard()
+        self.assertIn("No run is in progress", text)
+        self.assertIn("No run history yet", text)
+        self.assertIn("No data for a trend", text)
+
+    def test_it_changes_nothing(self):
+        def files():
+            return {f: (f.stat().st_mtime_ns, f.read_bytes()) for f in self.root.rglob("*") if f.is_file()}
+        self.scorecard()
+        self.assertFalse(list(self.root.rglob("*")))
+        self.history((4, 1), (8, 2))
+        self.live("now-run")
+        before = files()
+        self.scorecard()
+        self.assertEqual(files(), before)
+
+
 class Cost(Base):
     def test_counts_only_this_session_by_default(self):
         args = mock.Mock(repo=None, since=None, orch_session=None)
