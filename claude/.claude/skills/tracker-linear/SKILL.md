@@ -12,11 +12,11 @@ Implements the tracker operations in `~/.claude/skills/orchestrate/trackers.md`.
 Linear tools take human-readable references (an identifier like `MIQ-12`, a team key or name, `me` for the authenticated user), so there is rarely a need to look up ids first. Paginated lists return a `cursor`: pass it back while `hasNextPage` is true.
 
 **Statuses.** Linear statuses belong to a team and have a type: `backlog`, `unstarted`, `started`, `completed`, `canceled`. List them once per team with `list_issue_statuses` (`team` is required) and map by name first, then by type:
-**Tool names vary by MCP version.** The calls named below (`get_issue`, `save_issue`, `list_issue_statuses`) may be called `RetrieveEntities`, `ListIssues` (needs a `view`), `UpdateIssue` or `CreateIssue` on the connected server: look them up with ToolSearch. "In Progress" and "In Review" are both type `started`, so `state: {type: "started"}` cannot pick In Review: read the team's states once (`RetrieveEntities` on the Team, field `issueStates`) and pass `state: {id}`. Use `{type: "completed"}` for Done.
+**Tool names vary by MCP version.** The calls named below (`get_issue`, `save_issue`, `list_issue_statuses`) may be called `RetrieveEntities`, `ListIssues` (needs a `view`), `UpdateIssue` or `CreateIssue` on the connected server: look them up with ToolSearch. "In Progress" and "In Review" are both type `started`, so `state: {type: "started"}` cannot pick In Review: pass the status by name, `state: {name: "In Review"}`, with the name mapped as below. If you do not know the team's names, read them once (`RetrieveEntities` on the Team, field `issueStates`). Use `{type: "completed"}` for Done.
 
 **Call shapes on that server** (plain strings are rejected):
 - `RetrieveEntities` (`entities:[{type:"Issue", id:"MIQ-12"}]`, `selectByType` for fields such as `title`, `description`, `relations`) takes an identifier and returns the issue's UUID.
-- `UpdateIssue` needs `issue:{id:<UUID>}`; an identifier like `MIQ-12` does not work. `state` is `{id}` or `{type}`, `assignee` is `{id}`. Get your own id with `GetCurrentUser`.
+- `UpdateIssue` needs `issue:{id:<UUID>}`; an identifier like `MIQ-12` does not work. `state` is `{name}`, `{id}` or `{type}`, `assignee` is `{id}`. Get your own id with `GetCurrentUser`.
 - `CreateIssue` takes `team:{key}`, `project:{id}` and `relationships:[{isBlockedBy:<UUID>}]`.
 
 - `none` ← any `backlog` or `unstarted` status
