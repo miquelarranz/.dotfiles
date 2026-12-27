@@ -1068,6 +1068,48 @@ class Scorecard(Base):
         self.assertEqual(files(), before)
 
 
+class DraftNotice(Base):
+    def test_a_new_draft_pr_is_announced_once(self):
+        t = task(status="pr_open")
+        pr = {"number": 7, "state": "OPEN", "isDraft": True, "headRefOid": "abc"}
+        notices = []
+        with mock.patch.object(orch, "prs", return_value=[pr]), mock.patch.object(orch, "retarget"), \
+                mock.patch.object(orch, "catch_up"), mock.patch.object(orch, "ci_state", return_value="passed"):
+            for _ in range(2):
+                o = out()
+                orch.pr_phase(state(t), t, o)
+                notices += o["notify"]
+        self.assertEqual([n["code"] for n in notices], ["pr-open-7"])
+        self.assertIn("#7", notices[0]["message"])
+
+
+class SharedState(Base):
+    def test_set_ticket_during_a_tick_survives_the_save(self):
+        path = pathlib.Path(self.tmp.name) / "state.json"
+        path.write_text(json.dumps(state(task(status="implementing"))))
+        started, procs = os.path.join(self.tmp.name, "started"), []
+        code = ("import argparse, pathlib, sys; sys.path.insert(0, sys.argv[1]); import orch;"
+                "p = pathlib.Path(sys.argv[2]); orch.state_file = lambda: p; pathlib.Path(sys.argv[3]).touch();"
+                "sys.argv = ['orch.py', 'set-ticket', 'AB-1', 'in_progress']; orch.main()")
+
+        def tick_with_a_command_in_the_middle(st):
+            procs.append(subprocess.Popen([sys.executable, "-c", code, str(SCRIPTS), str(path), started]))
+            while not os.path.exists(started) and procs[0].poll() is None:
+                time.sleep(0.01)
+            time.sleep(0.5)  # long enough for an unlocked set-ticket to finish before the tick saves
+            return out()
+
+        def state_file():
+            return path
+
+        with mock.patch.object(orch, "state_file", state_file), \
+                mock.patch.object(orch, "tick", tick_with_a_command_in_the_middle), \
+                contextlib.redirect_stdout(io.StringIO()):
+            orch.cmd_tick(argparse.Namespace(every=0))
+        self.assertEqual(procs[0].wait(timeout=10), 0)
+        self.assertEqual(json.loads(path.read_text())["tasks"]["AB-1"]["ticket"], "in_progress")
+
+
 class Cost(Base):
     def test_counts_only_this_session_by_default(self):
         args = mock.Mock(repo=None, since=None, orch_session=None)

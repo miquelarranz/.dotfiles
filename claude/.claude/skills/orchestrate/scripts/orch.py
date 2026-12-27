@@ -202,6 +202,14 @@ def save(st):
     tmp.replace(p)
 
 
+@contextlib.contextmanager
+def state_lock():
+    """Held from load() to save(), so a command run beside a watch cannot lose its change. Not reentrant."""
+    with open(pathlib.Path(state_file()).with_suffix(".lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
 def slug(path):
     return re.sub(r"[/.]", "-", str(path))
 
@@ -845,6 +853,10 @@ def pr_phase(st, t, out):
     ready = [p for p in open_ if not p["isDraft"]]
     if ready and t["status"] == "in_review":
         review_phase(st, t, out, ready[0])
+    if t["status"] == "pr_open":
+        for p in open_:
+            notify(out, t, f"pr-open-{p['number']}",
+                   f"Draft PR #{p['number']} of {t['key']} is open and waits for the user to review it.", log=False)
 
 
 def tick(st):
@@ -1730,9 +1742,10 @@ def cmd_tick(a, loop=False):
 
 def _tick_loop(a, loop):
     while True:
-        st = load()
-        out = tick(st)
-        save(st)
+        with state_lock():  # released before the sleep
+            st = load()
+            out = tick(st)
+            save(st)
         if out["ticket"] or out["notify"] or out["finished"] or not loop:
             if out["finished"]:
                 out["cost_hint"] = "run `orch.py cost` for the final total"
@@ -2067,7 +2080,10 @@ def main():
     p = sp.add_parser("note"); p.add_argument("run_id"); p.add_argument("text"); p.set_defaults(f=cmd_note)
     a = ap.parse_args()
     RUN_ARG = a.run
-    a.f(a)
+    # these rewrite the run state, which a watch may be in the middle of rewriting
+    locks = a.f in (cmd_set_ticket, cmd_retry, cmd_revalidate, cmd_hold)
+    with state_lock() if locks else contextlib.nullcontext():
+        a.f(a)
 
 
 if __name__ == "__main__":
