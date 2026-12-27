@@ -1458,14 +1458,33 @@ def cmd_history(a):
     print_history(history_load())
 
 
+def run_label(run, width=44):
+    """What a run was about: its Linear project when a ticket names one, else its first title. Read at print
+    time from the run's state, so the history file does not change."""
+    try:
+        tasks = list(json.loads((STATE_ROOT / run / "state.json").read_text())["tasks"].values())
+    except (OSError, ValueError, KeyError):
+        return "?"
+    if not tasks:
+        return "?"
+    named = (re.search(r"\bProject[ :]+['\"]([^'\"\n]+)['\"]", t.get("description") or "") for t in tasks)
+    projects = list(dict.fromkeys(m[1] for m in named if m))
+    label = ", ".join(projects) or tasks[0].get("title") or tasks[0]["key"]
+    if not projects and len(tasks) > 1:
+        label += f" (+{len(tasks) - 1})"
+    repo = os.path.basename(tasks[0].get("repo") or "")
+    label = f"{repo}: {label}" if repo and not label.lower().startswith(f"{repo.lower()}:") else label
+    return label if len(label) <= width else label[:width - 1] + "…"
+
+
 def print_history(rows):
-    print(f"{'run':16} {'tasks':>5} {'total':>11} {'worker':>11} {'validator':>11} {'orchestr.':>11} {'rounds':>7} "
+    print(f"{'run':16} {'what':44} {'tasks':>5} {'total':>11} {'worker':>11} {'validator':>11} {'orchestr.':>11} {'rounds':>7} "
           f"{'ask/stall/retry/problem':>23} {'fixes':>7}  note")
     for r in rows:
         f = r["friction"]
         f = f if f == UNKNOWN else "/".join(str(f.get(k, 0)) for k in FRICTION)
         c = {k: cell_cost(v) for k, v in r["cost"].items()}
-        print(f"{r['run']:16} {r['tasks']:>5} {c['total']:>11} {c['worker']:>11} {c['validator']:>11} "
+        print(f"{r['run']:16} {run_label(r['run']):44} {r['tasks']:>5} {c['total']:>11} {c['worker']:>11} {c['validator']:>11} "
               f"{c['orchestrator']:>11} {r['validation_rounds']:>7} {f:>23} {r['fixes_after_pr']:>7}  "
               f"{'' if r['finished'] else '(unfinished) '}{r['note']}")
 
