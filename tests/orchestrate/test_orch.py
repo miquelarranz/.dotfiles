@@ -953,6 +953,17 @@ class Scorecard(Base):
             p.start()
             self.addCleanup(p.stop)
 
+    def test_a_run_is_labelled_by_its_project_or_its_first_title(self):
+        def state(run, tasks):
+            (self.runs / run).mkdir(parents=True)
+            (self.runs / run / "state.json").write_text(json.dumps({"tasks": tasks}))
+
+        state("a", {"1": {"key": "1", "repo": "/x/app", "title": "One", "description": "Project 'Search'. Add it."}})
+        state("b", {k: {"key": k, "repo": "/x/app", "title": f"Fix {k}"} for k in ("1", "2")})
+        self.assertEqual(orch.run_label("a"), "app: Search")
+        self.assertEqual(orch.run_label("b"), "app: Fix 1 (+1)")
+        self.assertEqual(orch.run_label("gone"), "?")
+
     def history(self, *specs):
         """One finished row per (cost in dollars, friction events), oldest first, two tasks each."""
         rows = []
