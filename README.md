@@ -47,7 +47,7 @@ bash ~/.claude/skills/verify/scripts/doctor.sh
 
 **One-time setup per machine** (Typeform admin frontends on an ephemeral env)
 
-1. `bash ~/.claude/skills/verify/scripts/agent-chrome.sh` starts the agent's Chrome: its own profile (`~/.cache/agent-chrome`) and debug port 9222. The profile persists (login session, extensions); it is not in this repo because it holds cookies, and it cannot move between machines.
+1. `bash ~/.claude/skills/verify/scripts/agent-chrome.sh --show` opens the agent's Chrome with a window: its own profile (`~/.cache/agent-chrome`) and debug port 9222. Without `--show` it runs headless (a window only if headless fails), and `--stop` closes it. `AGENT_CHROME_HEADLESS=0` keeps it always visible. The profile persists (login session, extensions); it is not in this repo because it holds cookies, and it cannot move between machines.
 2. Typortal, once, in that Chrome: `gh release download -R Typeform/typortal-chrome-extension --pattern typortal.zip`, unzip it into a permanent folder (for example `~/.cache/agent-chrome-extensions/ext`), then `chrome://extensions` > Developer mode > Load unpacked. Chrome cannot load it from a script.
 3. The test account's login: add `TEST_ACCOUNT_EMAIL` and `TEST_ACCOUNT_PASSWORD` to `~/.local/state/orchestrate/credentials.json` by hand (a JSON object, mode 600). Also `ACCOUNT_ID` and `API_KEY` for backend checks. They are injected with `orch.py creds run`, so the model never sees them; do not paste them into a chat.
 4. `~/.claude/machine.json`: `verify`, and `orchestrate.env_file` pointing at the file that exports `GITHUB_TOKEN` (see the keys below). Re-run the doctor.
