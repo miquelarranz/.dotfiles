@@ -21,6 +21,7 @@ It cannot see a cap that an organisation puts on effort levels.
 
 A case is `cases/<name>.py` with `ROLE`, `RULE`, `setup(run)` (builds the repo, returns the first message) and
 `grade(run, result)` (returns `(label, passed)` pairs). Use invented tickets and repos only: this repo is public.
+A case whose session has to change files sets `EDITS = True`, which accepts edits inside the throwaway repo.
 
 ## Read a pass with care
 

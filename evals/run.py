@@ -109,6 +109,7 @@ class Run:
         self.tmp = pathlib.Path(tmp)
         self.origin, self.repo, self.state = self.tmp / "origin.git", self.tmp / "work" / "shop-web", self.tmp / "state"
         self.cwd = self.repo
+        self.edits = False  # a case with EDITS = True: the session may change files in the throwaway repo
         self.log = self.tmp / "calls.jsonl"
         self.prs = []  # what the fake `gh` shows as open pull requests
         self.terminals = {}  # what the fake `hc` knows: name -> labels, screen, state
@@ -178,6 +179,8 @@ class Run:
             cmd += ["--model", model]
         if effort:
             cmd += ["--effort", effort]
+        if self.edits:
+            cmd += ["--permission-mode", "acceptEdits"]
         # Its own process group, so anything the session leaves running (a background watch) is stopped afterwards.
         p = subprocess.Popen(cmd, cwd=self.cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, text=True, start_new_session=True)
@@ -221,6 +224,7 @@ def run_case(name, a, model, effort):
             run.install(without=case.RULE if a.without_rule else None)
             if a.without_prompt:
                 run.blank(case.ROLE)
+            run.edits = getattr(case, "EDITS", False)
             result = run.claude(case.ROLE, prompt, model, effort)
             cost = result.get("total_cost_usd") or 0
             cost_of_case += cost
