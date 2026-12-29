@@ -501,9 +501,11 @@ def launch_validator(st, t, out=None, extra=""):
     t["handed_sha"] = remote_head(st, t) or t.get("handed_sha")
     t.pop("head_seen", None)
     if t.get("stacked_on") and not t.get("retargeted"):  # parent merged meanwhile: retarget and rebase before validating
-        retarget(st, t, out if out is not None else {"notify": []})
+        sent = retarget(st, t, out if out is not None else {"notify": []})
         if t.get("retargeted"):
             t["base"] = base_of(st, t)
+        if sent:
+            return  # the worker has the branch again: validate once it hands over
     if name in hc_live():  # validators stay alive until the task completes: wake it for the next round
         hc_label(name, state="working", round=t["round"])
         t["validator_unstarted"] = False  # as for the worker: a resend would replace this message with the first brief
@@ -655,8 +657,19 @@ def parent_state(st, t):
     return True, base, False
 
 
+def send_rebase(st, t, out, base, base_sha, command):
+    """A rebase conflicted: have the task's worker resolve it. Sent once per base commit (catch_up tells the user if
+    the branch is still behind that commit afterwards). The round count is kept."""
+    wake_worker(st, t, f"[orchestrator] {t['key']} conflicts with {base}. {command} Use the rebase-and-push skill, "
+                       f"keep both behaviours, run the checks, push and signal impl_done.")
+    t["catchup_base"] = t["rebase_sent"] = base_sha
+    t["status"] = "implementing"
+    record(out, t, "retry", "rebase-conflict", f"Sent the worker to rebase onto {base}")
+
+
 def retarget(st, t, out):
-    """Parent merged: point the child's PR at the base and rebase it onto it."""
+    """Parent merged: point the child's PR at the base and rebase it onto it. True when the rebase conflicted and
+    the worker was sent to do it."""
     if not t.get("stacked_on") or t.get("retargeted"):
         return
     # the parent it is stacked on is the one whose branch it was forked from (not necessarily the first parent)
@@ -676,10 +689,11 @@ def retarget(st, t, out):
     r = sh(["git", "rebase", "--onto", f"origin/{base}", t["fork_point"]], cwd=wt)
     if r.returncode:
         sh(["git", "rebase", "--abort"], cwd=wt)
+        base_sha = sh(["git", "rev-parse", f"origin/{base}"], cwd=wt).stdout.strip()
+        send_rebase(st, t, out, base, base_sha, f"Your parent's PR was merged and the PR now targets {base}: move only "
+                    f"your own commits with `git rebase --onto origin/{base} {t['fork_point']}`.")
         t["retargeted"] = True
-        notify(out, t, "rebase-conflict", f"Rebasing {t['key']} onto {base} conflicts. PR base was retargeted, "
-               f"the branch was not changed. Resolve it or `retry` with guidance.")
-        return
+        return True
     push = sh(["git", "push", f"--force-with-lease={t['branch']}:{remote}", "origin", t["branch"]], cwd=wt)
     if push.returncode:
         sh(["git", "reset", "--keep", head], cwd=wt)  # undo the rebase, so the next pass can start over
@@ -709,7 +723,14 @@ def catch_up(st, t, out, pr):
     sh(["git", "fetch", "origin", base, br], cwd=wt)
     base_sha = sh(["git", "rev-parse", f"origin/{base}"], cwd=wt).stdout.strip()
     remote = sh(["git", "rev-parse", f"origin/{br}"], cwd=wt).stdout.strip()
-    if not base_sha or not remote or t.get("catchup_base") == base_sha:
+    if not base_sha or not remote:
+        return
+    if t.get("catchup_base") == base_sha:
+        if t.get("rebase_sent") == base_sha and \
+                sh(["git", "merge-base", "--is-ancestor", f"origin/{base}", f"origin/{br}"], cwd=wt).returncode:
+            notify(out, t, f"behind-conflict-{base_sha[:7]}",
+                   f"{t['key']} still conflicts with {base} after its worker was sent to rebase it. "
+                   f"Read why with `hc read {wname(t)}`, then `retry` with guidance.")
         return
     if sh(["git", "merge-base", "--is-ancestor", f"origin/{base}", "HEAD"], cwd=wt).returncode == 0:
         t["catchup_base"] = base_sha
@@ -721,9 +742,7 @@ def catch_up(st, t, out, pr):
     r = sh(["git", "rebase", f"origin/{base}"], cwd=wt)
     if r.returncode:
         sh(["git", "rebase", "--abort"], cwd=wt)
-        notify(out, t, f"behind-conflict-{base_sha[:7]}",
-               f"{t['key']} fell behind {base} and rebasing conflicts. The branch was not changed. "
-               f"Resolve it or `retry` with guidance.")
+        send_rebase(st, t, out, base, base_sha, f"Rebase it onto origin/{base}.")
         return
     push = sh(["git", "push", f"--force-with-lease={br}:{remote}", "origin", br], cwd=wt)
     if push.returncode:
@@ -836,8 +855,8 @@ def pr_phase(st, t, out):
             t["status"] = "in_review"
         want_ticket(st, out, t, "in_review")
     if t["status"] in ("pr_open", "in_review"):
-        retarget(st, t, out)
-        catch_up(st, t, out, open_[0])
+        if not retarget(st, t, out):
+            catch_up(st, t, out, open_[0])
     for p in open_:
         if ci_state(p, st.get("ignore_checks", [])) == "failed" and p["headRefOid"] != t.get("ci_handled") and t["status"] in ("pr_open", "in_review"):
             t["ci_handled"] = p["headRefOid"]
@@ -917,6 +936,8 @@ def tick(st):
                 check_started(st, t, out, "validator")
                 labels = hc_labels(v)
                 state = labels.get("state")
+                if state in ("pr_open", "rejected"):
+                    trim_scratch(v)  # its installs are not needed until the next round, and /tmp is small
                 if labels.get("env"):
                     t["env"] = labels["env"]  # the task's own ephemeral env, created by its validator
                 if state == "needs_creds":
@@ -1066,6 +1087,21 @@ def remove_scratch(name, out, t):
     shutil.rmtree(os.path.dirname(path), ignore_errors=True)
 
 
+def trim_scratch(name):
+    """Delete the `node_modules` folders inside a session's scratchpad. Same path rule as remove_scratch; symlinks
+    are never followed."""
+    path = hc_labels(name).get("scratch")
+    if not path:
+        return
+    path = os.path.realpath(path)
+    if not SCRATCH_RE.match(path) or DRY:
+        return
+    for root, dirs, _ in os.walk(path):
+        if "node_modules" in dirs and not os.path.islink(os.path.join(root, "node_modules")):
+            shutil.rmtree(os.path.join(root, "node_modules"), ignore_errors=True)
+            dirs.remove("node_modules")
+
+
 def complete(st, t, out):
     """All PRs merged and the ticket Done: free the worktree, tab and sessions."""
     key, wt = t["key"], wt_path(st, t)
@@ -1081,6 +1117,7 @@ def complete(st, t, out):
     delete_env(st, t, out)
     remove_scratch(wname(t), out, t)
     remove_scratch(vname(t), out, t)
+    sh(["git", "worktree", "prune"], cwd=trepo(st, t))  # worktrees that lived in those scratchpads
     hc_stop(wname(t))
     hc_stop(vname(t))
     if os.path.isdir(wt) and not DRY:

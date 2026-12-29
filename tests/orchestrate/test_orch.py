@@ -260,7 +260,7 @@ class Stacked(Base):
         o = out()
         orch.retarget(st, t, o)
         self.assertFalse(self.w.ran("git push"))
-        self.assertEqual(o["notify"][0]["code"], "rebase-conflict")
+        self.assertEqual(o["notify"], [])
 
 
 class CatchUp(Base):
@@ -315,6 +315,98 @@ class Review(Base):
         t, o = self.review([self.comment("claude[bot]", "Bot")], rounds=2)
         self.assertEqual(self.w.sent, [])
         self.assertTrue(o["notify"][0]["code"].startswith("review-cap-"))
+
+
+class RebaseConflict(Base):
+    """A conflict goes to the task's worker; the user hears of it only when the worker's rebase did not work."""
+
+    def behind(self, **kw):
+        t = task(status="pr_open", round=1, **kw)
+        self.worktree(t)
+        self.w.live.add("w")
+        self.w.reply("git rev-parse origin/main", "base2\n")
+        self.w.reply(f"git rev-parse origin/{t['branch']}", "head1\n")
+        self.w.reply("git rev-parse HEAD", "head1\n")
+        self.w.reply("git merge-base", code=1)
+        self.w.reply("git rebase origin/main", code=1)
+        return state(t), t
+
+    def catch_up(self, st, t):
+        o = out()
+        t.pop("catchup_at", None)
+        orch.catch_up(st, t, o, {"baseRefName": "main"})
+        return o
+
+    def test_the_worker_is_sent_to_rebase_without_a_notice(self):
+        st, t = self.behind()
+        o = self.catch_up(st, t)
+        self.assertEqual(o["notify"], [])
+        self.assertEqual([n for n, _ in self.w.sent], ["w"])
+        self.assertIn("rebase-and-push", self.w.sent[0][1])
+        self.assertEqual((t["status"], t["round"]), ("implementing", 1))
+        self.assertFalse(self.w.ran("git push"))
+
+    def test_the_user_is_told_when_the_same_base_still_conflicts(self):
+        st, t = self.behind()
+        self.catch_up(st, t)
+        t["status"] = "pr_open"  # back from the worker, still behind
+        o = self.catch_up(st, t)
+        self.assertEqual([n["code"] for n in o["notify"]], ["behind-conflict-base2"])
+        self.assertEqual(len(self.w.sent), 1)
+
+    def test_a_new_base_commit_is_sent_again(self):
+        st, t = self.behind()
+        self.catch_up(st, t)
+        t["status"] = "pr_open"
+        self.w.reply("git rev-parse origin/main", "base3\n")
+        o = self.catch_up(st, t)
+        self.assertEqual(o["notify"], [])
+        self.assertEqual(len(self.w.sent), 2)
+
+    def test_a_merged_parent_conflict_sends_one_instruction(self):
+        parent = task("AB-1", status="merged")
+        st, t = self.behind(parents=["AB-1"], stacked_on=parent["branch"], fork_point="f0", prs=[9])
+        t.update(id="AB-2", key="AB-2")
+        st = state(parent, t)
+        self.worktree(t)
+        self.w.reply("git rebase --onto", code=1)
+        pr = {"number": 9, "state": "OPEN", "isDraft": True, "headRefOid": "head1", "baseRefName": "main"}
+        o = out()
+        with mock.patch.object(orch, "prs", return_value=[pr]), mock.patch.object(orch, "ci_state", return_value="passed"):
+            orch.pr_phase(st, t, o)
+        self.assertEqual(o["notify"], [])
+        self.assertEqual(len(self.w.sent), 1)
+        self.assertIn("git rebase --onto origin/main f0", self.w.sent[0][1])
+
+
+class ScratchAfterVerdict(Base):
+    def scratch(self):
+        root = os.path.realpath(self.tmp.name)
+        pad = os.path.join(root, "s", "1", "scratchpad")
+        for d in ("base/node_modules/x", "base/src", "outside"):
+            os.makedirs(os.path.join(pad, d))
+        os.makedirs(os.path.join(root, "elsewhere", "node_modules"))
+        os.symlink(os.path.join(root, "elsewhere"), os.path.join(pad, "link"))
+        p = mock.patch.object(orch, "SCRATCH_RE", orch.re.compile(orch.re.escape(root) + r"/s/\d+/scratchpad$"))
+        p.start()
+        self.addCleanup(p.stop)
+        return root, pad
+
+    def test_a_verdict_removes_the_validators_installed_dependencies(self):
+        for verdict in ("pr_open", "rejected"):
+            with self.subTest(verdict):
+                self.tmp = tempfile.TemporaryDirectory()
+                self.addCleanup(self.tmp.cleanup)
+                root, pad = self.scratch()
+                self.w.live.update({"w", "v"})
+                self.w.labels["v"] = {"scratch": pad, "state": verdict}
+                t = task(status="validating")
+                with mock.patch.object(orch, "handle_reject"), mock.patch.object(orch, "watch_stall"), \
+                        mock.patch.object(orch, "check_started"):
+                    orch.tick(state(t))
+                self.assertFalse(os.path.exists(os.path.join(pad, "base/node_modules")))
+                self.assertTrue(os.path.isdir(os.path.join(pad, "base/src")))
+                self.assertTrue(os.path.isdir(os.path.join(root, "elsewhere/node_modules")))
 
 
 class Cleanup(Base):
